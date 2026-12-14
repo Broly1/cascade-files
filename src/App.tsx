@@ -43,6 +43,8 @@ import type {
   TransferProgress,
   TagsStore,
   ThemePreference,
+  ResolvedStyle,
+  StylePreference,
   UpdateInfo,
   ViewMode,
 } from "./types/files";
@@ -67,6 +69,11 @@ const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 function readStoredThemePref(): ThemePreference {
   const v = localStorage.getItem("cascade-theme-pref");
   return v === "system" || v === "light" || v === "dark" ? v : "system";
+}
+
+function readStoredStylePref(): StylePreference {
+  const v = localStorage.getItem("cascade-style-pref");
+  return v === "system" || v === "cascade" || v === "adwaita" || v === "breeze" ? v : "system";
 }
 
 function readStoredLangPref(): LanguagePreference {
@@ -97,12 +104,15 @@ export default function App() {
   const [showHidden, setShowHidden] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
   const [themePref, setThemePref] = useState<ThemePreference>(readStoredThemePref);
+  const [stylePref, setStylePref] = useState<StylePreference>(readStoredStylePref);
   const [langPref, setLangPref] = useState<LanguagePreference>(readStoredLangPref);
   const [systemPrefs, setSystemPrefs] = useState<SystemPreferences>({
     colorScheme: "unknown",
     locale: null,
     isFlatpak: false,
     appVersion: "0.2.0",
+    desktop: "other",
+    accentColor: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   const [mediaDark, setMediaDark] = useState<boolean>(() =>
@@ -188,6 +198,15 @@ export default function App() {
           ? "dark"
           : "light"
       : themePref;
+
+  const resolvedStyle: ResolvedStyle =
+    stylePref === "system"
+      ? systemPrefs.desktop === "gnome"
+        ? "adwaita"
+        : systemPrefs.desktop === "kde"
+          ? "breeze"
+          : "cascade"
+      : stylePref;
 
   const resolvedLang = useMemo(
     () => resolveLanguage(langPref, systemPrefs.locale),
@@ -1337,7 +1356,31 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
     localStorage.setItem("cascade-theme-pref", themePref);
+    // Resolved value, read by main.tsx before first paint to avoid a flash.
+    localStorage.setItem("cascade-theme", resolvedTheme);
   }, [resolvedTheme, themePref]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.style = resolvedStyle;
+    localStorage.setItem("cascade-style-pref", stylePref);
+    localStorage.setItem("cascade-style", resolvedStyle);
+    // Desktop styles follow the system accent; Cascade keeps its own palette.
+    if (resolvedStyle !== "cascade" && systemPrefs.accentColor) {
+      root.style.setProperty("--sys-accent", systemPrefs.accentColor);
+    } else {
+      root.style.removeProperty("--sys-accent");
+    }
+  }, [resolvedStyle, stylePref, systemPrefs.accentColor]);
+
+  useEffect(() => {
+    const unlisten = listen<SystemPreferences>("system-appearance-changed", (ev) => {
+      setSystemPrefs(ev.payload);
+    });
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("cascade-lang-pref", langPref);
@@ -1807,6 +1850,7 @@ export default function App() {
         showPreview={showPreview}
         theme={resolvedTheme}
         themePref={themePref}
+        stylePref={stylePref}
         langPref={langPref}
         appVersion={systemPrefs.appVersion}
         isFlatpak={systemPrefs.isFlatpak}
@@ -1839,6 +1883,7 @@ export default function App() {
         onTogglePreview={() => setShowPreview((v) => !v)}
         onToggleTheme={() => setThemePref(resolvedTheme === "dark" ? "light" : "dark")}
         onThemePref={setThemePref}
+        onStylePref={setStylePref}
         onLangPref={setLangPref}
         onCheckUpdates={() => void handleManualUpdateCheck()}
       />

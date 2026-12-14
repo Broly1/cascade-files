@@ -110,6 +110,9 @@ Most Linux file managers force you to jump back and forth between folders, wait 
 - ⚡ **Zero-Freeze Background Transfers & OS Integration:**
   - Chunked async copy/move with live progress card, speed indicator, and **Cancel** button that cleans up partial files.
   - Reorderable tabs, editable/copyable path bar (`Ctrl+L` / `Ctrl+Shift+C`), cross-pane drag-and-drop, and full GTK3/GNOME clipboard sync.
+- 🎨 **Blends Into Your Desktop:**
+  - Follows your desktop by default: **GNOME (Adwaita)** or **Plasma (Breeze)** look, light/dark mode, and system accent color, updated live when you change them.
+  - Or pick a style yourself — Cascade's own look, GNOME, or Plasma — under **Appearance → Style**. Works in the `.deb`, AppImage, and Flatpak builds.
 
 ---
 

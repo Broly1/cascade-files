@@ -32,6 +32,7 @@ import type {
   SortState,
   TagDef,
   ThemePreference,
+  StylePreference,
   ViewMode,
 } from "../types/files";
 import { buildBreadcrumbs } from "../utils/format";
@@ -46,6 +47,7 @@ interface Props {
   showPreview: boolean;
   theme: ResolvedTheme;
   themePref: ThemePreference;
+  stylePref: StylePreference;
   langPref: LanguagePreference;
   appVersion: string;
   isFlatpak: boolean;
@@ -78,6 +80,7 @@ interface Props {
   onTogglePreview: () => void;
   onToggleTheme: () => void;
   onThemePref: (pref: ThemePreference) => void;
+  onStylePref: (pref: StylePreference) => void;
   onLangPref: (pref: LanguagePreference) => void;
   onCheckUpdates: () => void;
 }
@@ -477,6 +480,20 @@ export function TopBar(p: Props) {
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="pop-row">
+                <span>{t("styleLabel")}</span>
+                <select
+                  className="pop-select"
+                  value={p.stylePref}
+                  aria-label={t("styleLabel")}
+                  onChange={(e) => p.onStylePref(e.target.value as StylePreference)}
+                >
+                  <option value="system">{t("styleSystem")}</option>
+                  <option value="cascade">Cascade</option>
+                  <option value="adwaita">{t("styleGnome")}</option>
+                  <option value="breeze">{t("stylePlasma")}</option>
+                </select>
               </div>
               <div className="pop-row">
                 <span>{t("languageLabel")}</span>

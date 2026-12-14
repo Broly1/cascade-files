@@ -148,6 +148,8 @@ pub fn run() {
                 reveal_window(&fallback);
             });
 
+            system::spawn_appearance_watcher(app.handle().clone());
+
             let win_clone = win.clone();
             win.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) => {

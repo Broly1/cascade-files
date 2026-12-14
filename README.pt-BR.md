@@ -110,6 +110,9 @@ A maioria dos gerenciadores de arquivos no Linux obriga você a ficar indo e vol
 - ⚡ **Transferências sem Travamentos e Integração Nativa:**
   - Cópia e movimentação em blocos em segundo plano com progresso, velocidade e botão **Cancelar** que limpa parciais.
   - Abas reordenáveis, barra de caminho editável/copiável (`Ctrl+L` / `Ctrl+Shift+C`), arrastar e soltar e clipboard nativo GTK3/GNOME.
+- 🎨 **Integra-se ao seu Desktop:**
+  - Por padrão segue o seu desktop: visual **GNOME (Adwaita)** ou **Plasma (Breeze)**, modo claro/escuro e cor de destaque do sistema, atualizados ao vivo quando você os altera.
+  - Ou escolha um estilo — o visual próprio do Cascade, GNOME ou Plasma — em **Aparência → Estilo**. Funciona nas versões `.deb`, AppImage e Flatpak.
 
 ---
 

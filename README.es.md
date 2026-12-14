@@ -85,6 +85,7 @@
 - **Almacenamiento y Limpieza:** Gráfico circular por categorías, detección de unidades USB externas y limpieza segura de cachés y papelera.
 - **Transferencias en Segundo Plano:** Copia y movimiento por bloques con progreso, velocidad y botón **Cancelar** sin congelar la interfaz.
 - **Barra de Ruta Editable y Copiable:** Haz clic en el espacio vacío (`Ctrl+L`) o copia la ruta en un clic (`Ctrl+Shift+C`).
+- **Se Integra con tu Escritorio:** Por defecto sigue tu escritorio — aspecto **GNOME (Adwaita)** o **Plasma (Breeze)**, modo claro/oscuro y color de acento del sistema, actualizados al instante. También puedes elegir el estilo propio de Cascade, GNOME o Plasma en **Apariencia → Estilo**.
 
 ---
 

@@ -112,6 +112,9 @@ export interface TabState {
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
+/** Visual style: Cascade's own look, GNOME (Adwaita), Plasma (Breeze), or match the running desktop. */
+export type StylePreference = "system" | "cascade" | "adwaita" | "breeze";
+export type ResolvedStyle = Exclude<StylePreference, "system">;
 export type ThemeMode = ResolvedTheme;
 export type LanguagePreference = "system" | "en" | "pt-BR" | "es" | "zh-CN" | "ru";
 export type ResolvedLanguage = "en" | "pt-BR" | "es" | "zh-CN" | "ru";
@@ -234,6 +237,8 @@ export interface SystemPreferences {
   locale: string | null;
   isFlatpak: boolean;
   appVersion: string;
+  desktop: "gnome" | "kde" | "other";
+  accentColor: string | null;
 }
 
 export interface UpdateInfo {

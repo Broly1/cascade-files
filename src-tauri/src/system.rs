@@ -1718,6 +1718,163 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
+/// `gdbus` run inside our own environment (the Flatpak sandbox can talk to the
+/// portal directly). Under AppImage the bundled library paths are stripped so
+/// the host binary does not load the AppImage's libraries.
+#[cfg(target_os = "linux")]
+fn gdbus_command() -> Command {
+    let mut c = Command::new("gdbus");
+    if std::env::var_os("APPIMAGE").is_some() {
+        sanitize_appimage_env(&mut c);
+    }
+    c
+}
+
+#[cfg(target_os = "linux")]
+fn read_portal_appearance(key: &str) -> Option<String> {
+    let out = gdbus_command()
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            key,
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Parses the portal's `accent-color` reply, e.g. `(<<(0.24, 0.68, 0.91)>>,)`.
+/// Values outside 0..=1 mean "no accent set".
+#[cfg(target_os = "linux")]
+fn parse_portal_accent_color(stdout: &str) -> Option<String> {
+    let nums: Vec<f64> = stdout
+        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e'))
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+    if nums.len() < 3 {
+        return None;
+    }
+    let rgb = &nums[nums.len() - 3..];
+    if rgb.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        return None;
+    }
+    let to8 = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    Some(format!("#{:02x}{:02x}{:02x}", to8(rgb[0]), to8(rgb[1]), to8(rgb[2])))
+}
+
+/// Maps GNOME 47+ `accent-color` names to libadwaita's accent colors.
+#[cfg(target_os = "linux")]
+fn gnome_accent_hex(name: &str) -> Option<&'static str> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "blue" => "#3584e4",
+        "teal" => "#2190a4",
+        "green" => "#3a944a",
+        "yellow" => "#c88800",
+        "orange" => "#ed5b00",
+        "red" => "#e62d42",
+        "pink" => "#d56199",
+        "purple" => "#9141ac",
+        "slate" => "#6f8396",
+        _ => return None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn parse_kdeglobals_accent_color(content: &str) -> Option<String> {
+    let mut section = String::new();
+    let mut accent: Option<String> = None;
+    let mut selection: Option<String> = None;
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_ascii_lowercase();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let rgb: Vec<u8> = v.split(',').filter_map(|p| p.trim().parse::<u8>().ok()).collect();
+        if rgb.len() < 3 {
+            continue;
+        }
+        let hex = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+        let key = k.trim();
+        if section == "general" && key.eq_ignore_ascii_case("AccentColor") {
+            accent = Some(hex);
+        } else if section == "colors:selection" && key.eq_ignore_ascii_case("BackgroundNormal") {
+            selection = Some(hex);
+        }
+    }
+    accent.or(selection)
+}
+
+fn detect_system_accent_color() -> Option<String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(c) = read_portal_appearance("accent-color")
+            .as_deref()
+            .and_then(parse_portal_accent_color)
+        {
+            return Some(c);
+        }
+        if detect_desktop() == "kde" {
+            if let Some(c) = fs::read_to_string(home_dir().join(".config/kdeglobals"))
+                .ok()
+                .as_deref()
+                .and_then(parse_kdeglobals_accent_color)
+            {
+                return Some(c);
+            }
+        }
+        read_gsetting("org.gnome.desktop.interface", "accent-color")
+            .as_deref()
+            .and_then(gnome_accent_hex)
+            .map(String::from)
+    }
+}
+
+fn parse_desktop_name(raw: &str) -> Option<&'static str> {
+    for part in raw.split(':') {
+        let p = part.trim().to_ascii_lowercase();
+        if p == "kde" || p.contains("plasma") {
+            return Some("kde");
+        }
+        if p == "gnome" || p.contains("gnome") || p == "unity" || p == "pantheon" || p == "budgie" || p == "cosmic" {
+            return Some("gnome");
+        }
+    }
+    None
+}
+
+/// "gnome", "kde" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
+/// sandboxes and AppImages alike.
+pub(crate) fn detect_desktop() -> &'static str {
+    for var in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"] {
+        if let Ok(v) = std::env::var(var) {
+            if let Some(d) = parse_desktop_name(&v) {
+                return d;
+            }
+        }
+    }
+    if std::env::var_os("KDE_FULL_SESSION").is_some() {
+        return "kde";
+    }
+    "other"
+}
+
 fn detect_system_color_scheme() -> String {
     #[cfg(not(target_os = "linux"))]
     {
@@ -1725,27 +1882,11 @@ fn detect_system_color_scheme() -> String {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(out) = Command::new("gdbus")
-            .args([
-                "call",
-                "--session",
-                "--dest",
-                "org.freedesktop.portal.Desktop",
-                "--object-path",
-                "/org/freedesktop/portal/desktop",
-                "--method",
-                "org.freedesktop.portal.Settings.Read",
-                "org.freedesktop.appearance",
-                "color-scheme",
-            ])
-            .output()
+        if let Some(scheme) = read_portal_appearance("color-scheme")
+            .as_deref()
+            .and_then(parse_portal_color_scheme)
         {
-            if out.status.success() {
-                if let Some(scheme) = parse_portal_color_scheme(&String::from_utf8_lossy(&out.stdout))
-                {
-                    return scheme.into();
-                }
-            }
+            return scheme.into();
         }
         if let Some(val) = read_gsetting("org.gnome.desktop.interface", "color-scheme") {
             let low = val.to_ascii_lowercase();
@@ -1897,17 +2038,69 @@ pub fn get_window_controls_theme() -> WindowControlsTheme {
     detect_window_controls_theme()
 }
 
-#[tauri::command]
-pub async fn get_system_preferences() -> Result<SystemPreferences, String> {
-    tauri::async_runtime::spawn_blocking(|| SystemPreferences {
+fn collect_system_preferences() -> SystemPreferences {
+    SystemPreferences {
         color_scheme: detect_system_color_scheme(),
         locale: detect_system_locale(),
         is_flatpak: is_flatpak(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
-    })
-    .await
-    .map_err(|e| e.to_string())
+        desktop: detect_desktop().to_string(),
+        accent_color: detect_system_accent_color(),
+    }
 }
+
+#[tauri::command]
+pub async fn get_system_preferences() -> Result<SystemPreferences, String> {
+    tauri::async_runtime::spawn_blocking(collect_system_preferences)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Watches the settings portal and emits `system-appearance-changed` with fresh
+/// preferences whenever the desktop's color scheme, accent or contrast changes.
+/// Silently does nothing when `gdbus` or the portal is unavailable.
+#[cfg(target_os = "linux")]
+pub fn spawn_appearance_watcher(app: tauri::AppHandle) {
+    use std::io::{BufRead, BufReader};
+    use tauri::Emitter;
+    std::thread::spawn(move || {
+        let Ok(mut child) = gdbus_command()
+            .args([
+                "monitor",
+                "--session",
+                "--dest",
+                "org.freedesktop.portal.Desktop",
+                "--object-path",
+                "/org/freedesktop/portal/desktop",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let Some(stdout) = child.stdout.take() else { return };
+        let mut last: Option<SystemPreferences> = None;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if !(line.contains("SettingChanged") && line.contains("org.freedesktop.appearance")) {
+                continue;
+            }
+            // Desktops fire several signals per change; let them settle.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let prefs = collect_system_preferences();
+            if last.as_ref() != Some(&prefs) {
+                let _ = app.emit("system-appearance-changed", &prefs);
+                last = Some(prefs);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn spawn_appearance_watcher(_app: tauri::AppHandle) {}
 
 #[tauri::command]
 pub async fn check_for_updates(force: bool) -> Result<UpdateInfo, String> {
@@ -3129,6 +3322,30 @@ mod tests {
         assert!(!d.join("drop_me").exists());
         assert!(!d.join("junk.tmp").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parses_accent_colors() {
+        assert_eq!(
+            parse_portal_accent_color("(<<(0.23921568691730499, 0.68235296010971069, 0.91372549533843994)>>,)"),
+            Some("#3daee9".into())
+        );
+        assert_eq!(parse_portal_accent_color("(<(-1.0, -1.0, -1.0)>,)"), None);
+        assert_eq!(parse_portal_accent_color("(<uint32 0>,)"), None);
+        let kde = "[General]\nAccentColor=233,100,58\n[Colors:Selection]\nBackgroundNormal=61,174,233\n";
+        assert_eq!(parse_kdeglobals_accent_color(kde), Some("#e9643a".into()));
+        let kde_sel = "[Colors:Selection]\nBackgroundNormal=61,174,233\n";
+        assert_eq!(parse_kdeglobals_accent_color(kde_sel), Some("#3daee9".into()));
+        assert_eq!(gnome_accent_hex("teal"), Some("#2190a4"));
+        assert_eq!(gnome_accent_hex("nope"), None);
+    }
+
+    #[test]
+    fn parses_desktop_names() {
+        assert_eq!(parse_desktop_name("KDE"), Some("kde"));
+        assert_eq!(parse_desktop_name("ubuntu:GNOME"), Some("gnome"));
+        assert_eq!(parse_desktop_name("plasmawayland"), Some("kde"));
+        assert_eq!(parse_desktop_name("XFCE"), None);
     }
 
     #[test]
