@@ -120,19 +120,19 @@ Download the package for your Linux distribution from the [**Latest Release**](h
 
 ### 1. Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 ```bash
-sudo apt install ./Cascade_0.2.3_amd64.deb
+sudo apt install ./Cascade_0.3.0_amd64.deb
 ```
 
 ### 2. Universal Flatpak (`.flatpak`)
 ```bash
-flatpak install --user ./Cascade_0.2.3_x86_64.flatpak
+flatpak install --user ./Cascade_0.3.0_x86_64.flatpak
 flatpak run com.cascade.files
 ```
 
 ### 3. Portable AppImage (`.AppImage`)
 ```bash
-chmod +x ./Cascade_0.2.3_amd64.AppImage
-./Cascade_0.2.3_amd64.AppImage
+chmod +x ./Cascade_0.3.0_amd64.AppImage
+./Cascade_0.3.0_amd64.AppImage
 ```
 
 > [!TIP]

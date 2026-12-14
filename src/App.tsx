@@ -397,6 +397,42 @@ export default function App() {
     [flatEntries, updateActiveTab],
   );
 
+  const selectFlatPaths = useCallback(
+    (paths: string[]) => {
+      updateActiveTab((t) => ({
+        ...t,
+        activeIndex: 0,
+        columns: t.columns.length
+          ? [
+              {
+                ...t.columns[0],
+                selected: paths[0] ?? null,
+                selectedPaths: paths,
+              },
+            ]
+          : t.columns,
+      }));
+    },
+    [updateActiveTab],
+  );
+
+  const selectColumnPaths = useCallback(
+    (ci: number, paths: string[]) => {
+      updateActiveTab((t) => {
+        const base = paths.length !== 1 ? t.columns.slice(0, ci + 1) : [...t.columns];
+        if (base[ci]) {
+          base[ci] = {
+            ...base[ci],
+            selected: paths[0] ?? null,
+            selectedPaths: paths,
+          };
+        }
+        return { ...t, columns: base, activeIndex: ci };
+      });
+    },
+    [updateActiveTab],
+  );
+
   const onBreadcrumbNavigate = useCallback(
     async (targetPath: string) => {
       if (viewMode !== "columns") {
@@ -1902,6 +1938,7 @@ export default function App() {
                 tagAssignments={tagsStore.assignments}
                 cacheBust={cacheBust}
                 onSelect={(ci, e, mods) => void selectEntry(ci, e, mods)}
+                onSelectPaths={selectColumnPaths}
                 onOpen={openEntry}
                 onContext={openContext}
                 onFocusColumn={(ci) => updateActiveTab((t) => ({ ...t, activeIndex: ci }))}
@@ -1946,6 +1983,7 @@ export default function App() {
                   gridRef={gridRef}
                   onSort={toggleSort}
                   onSelect={selectFlatEntry}
+                  onSelectPaths={selectFlatPaths}
                   onOpen={openEntry}
                   onContext={openContext}
                   onDragStart={handleDragStart}

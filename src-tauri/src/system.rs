@@ -17,13 +17,46 @@ pub(crate) fn is_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
 }
 
+const APPIMAGE_SANITIZE_ENV_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "GIO_EXTRA_MODULES",
+    "GIO_MODULE_DIR",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_IM_MODULE_FILE",
+    "GSETTINGS_SCHEMA_DIR",
+    "QT_PLUGIN_PATH",
+    "QML2_IMPORT_PATH",
+    "GST_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SCANNER",
+];
+
+fn sanitize_appimage_env(cmd: &mut Command) {
+    for var in APPIMAGE_SANITIZE_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    if let Ok(orig) = std::env::var("APPIMAGE_ORIG_LD_LIBRARY_PATH") {
+        if !orig.is_empty() {
+            cmd.env("LD_LIBRARY_PATH", orig);
+        }
+    }
+}
+
 pub(crate) fn host_command(program: &str) -> Command {
     if is_flatpak() {
         let mut c = Command::new("flatpak-spawn");
         c.arg("--host").arg(program);
         c
     } else {
-        Command::new(program)
+        let mut c = Command::new(program);
+        if std::env::var_os("APPIMAGE").is_some() {
+            sanitize_appimage_env(&mut c);
+        }
+        c
     }
 }
 
@@ -302,11 +335,13 @@ pub fn open_path(path: String) -> Result<(), String> {
 }
 
 fn desktop_dirs() -> Vec<PathBuf> {
+    let home = home_dir();
     vec![
         PathBuf::from("/usr/share/applications"),
-        home_dir().join(".local/share/applications"),
+        home.join(".local/share/applications"),
         PathBuf::from("/var/lib/snapd/desktop/applications"),
         PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+        home.join(".local/share/flatpak/exports/share/applications"),
     ]
 }
 
@@ -416,10 +451,18 @@ pub fn open_in_terminal(path: String) -> Result<(), String> {
     }
     let d = dir.to_string_lossy().to_string();
     let wd = format!("--working-directory={d}");
-    let attempts: [(&str, Vec<&str>); 4] = [
+    let attempts: [(&str, Vec<&str>); 12] = [
         ("ptyxis", vec!["--new-window", &wd]),
         ("gnome-terminal", vec![&wd]),
         ("kgx", vec![&wd]),
+        ("konsole", vec!["--workdir", &d]),
+        ("kitty", vec!["--directory", &d]),
+        ("alacritty", vec!["--working-directory", &d]),
+        ("wezterm", vec!["start", "--cwd", &d]),
+        ("xfce4-terminal", vec![&wd]),
+        ("foot", vec!["-D", &d]),
+        ("tilix", vec![&wd]),
+        ("terminator", vec![&wd]),
         ("x-terminal-emulator", vec![]),
     ];
     for (cmd, args) in attempts {
@@ -2333,7 +2376,6 @@ fn dir_size_and_count(root: &Path) -> (u64, u64) {
                 continue;
             };
             if sym.file_type().is_symlink() {
-                if fs::remove_file(&p).is_err() {}
                 count = count.saturating_add(1);
                 continue;
             }
@@ -2367,12 +2409,22 @@ fn clear_dir_contents(dir: &Path, skip_names: &[&str]) -> (u64, Vec<String>) {
             let sz = if sym.is_file() { sym.len() } else { 0 };
             match fs::remove_file(&p) {
                 Ok(_) => freed = freed.saturating_add(sz),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                    ) => {}
                 Err(e) => errors.push(format!("{}: {}", p.display(), e)),
             }
         } else if sym.is_dir() {
             let (sz, _) = dir_size_and_count(&p);
             match fs::remove_dir_all(&p) {
                 Ok(_) => freed = freed.saturating_add(sz),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                    ) => {}
                 Err(e) => errors.push(format!("{}: {}", p.display(), e)),
             }
         }
@@ -2395,6 +2447,9 @@ const USER_CACHE_SKIP: &[&str] = &[
     "fontconfig",
     "mesa_shader_cache",
     "gstreamer-1.0",
+    "tracker3",
+    "gvfs",
+    "ibus",
 ];
 
 fn measure_user_cache(cache_dir: &Path) -> (u64, u64) {
@@ -2498,6 +2553,31 @@ fn measure_apt_cache() -> (u64, u64) {
     (total, count)
 }
 
+fn measure_pacman_cache() -> (u64, u64) {
+    let dir = Path::new("/var/cache/pacman/pkg");
+    let Ok(rd) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut total = 0u64;
+    let mut count = 0u64;
+    for item in rd.flatten() {
+        let p = item.path();
+        if let Ok(m) = fs::symlink_metadata(&p) {
+            if m.is_file() {
+                total = total.saturating_add(m.len());
+                count = count.saturating_add(1);
+            }
+        }
+    }
+    (total, count)
+}
+
+fn measure_dnf_cache() -> (u64, u64) {
+    let (b1, c1) = dir_size_and_count(Path::new("/var/cache/dnf"));
+    let (b2, c2) = dir_size_and_count(Path::new("/var/cache/libdnf5"));
+    (b1.saturating_add(b2), c1.saturating_add(c2))
+}
+
 fn scan_cleaner_sync() -> Vec<CleanerCategory> {
     let home = home_dir();
     let cache_dir = std::env::var("XDG_CACHE_HOME")
@@ -2516,10 +2596,8 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
     let (uc_b, uc_c) = measure_user_cache(&cache_dir);
     let (fp_b, fp_c) = measure_flatpak_cache(&home.join(".var/app"));
     let (tmp_b, tmp_c) = measure_old_user_tmp(current_uid());
-    let (apt_b, apt_c) = measure_apt_cache();
-    let (log_b, log_c) = dir_size_and_count(Path::new("/var/log/journal"));
 
-    vec![
+    let mut categories = vec![
         CleanerCategory {
             id: "trash".into(),
             name: "Lixeira".into(),
@@ -2565,7 +2643,11 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
             requires_root: false,
             default_selected: true,
         },
-        CleanerCategory {
+    ];
+
+    if Path::new("/var/cache/apt/archives").is_dir() {
+        let (apt_b, apt_c) = measure_apt_cache();
+        categories.push(CleanerCategory {
             id: "apt_cache".into(),
             name: "Cache de Pacotes APT".into(),
             description: "Instaladores .deb já aplicados em /var/cache/apt/archives".into(),
@@ -2573,8 +2655,38 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
             item_count: apt_c,
             requires_root: true,
             default_selected: false,
-        },
-        CleanerCategory {
+        });
+    }
+
+    if Path::new("/var/cache/pacman/pkg").is_dir() {
+        let (pac_b, pac_c) = measure_pacman_cache();
+        categories.push(CleanerCategory {
+            id: "pacman_cache".into(),
+            name: "Cache de Pacotes Pacman".into(),
+            description: "Pacotes baixados em /var/cache/pacman/pkg".into(),
+            bytes: pac_b,
+            item_count: pac_c,
+            requires_root: true,
+            default_selected: false,
+        });
+    }
+
+    if Path::new("/var/cache/dnf").is_dir() || Path::new("/var/cache/libdnf5").is_dir() {
+        let (dnf_b, dnf_c) = measure_dnf_cache();
+        categories.push(CleanerCategory {
+            id: "dnf_cache".into(),
+            name: "Cache de Pacotes DNF".into(),
+            description: "Pacotes RPM baixados em /var/cache/dnf".into(),
+            bytes: dnf_b,
+            item_count: dnf_c,
+            requires_root: true,
+            default_selected: false,
+        });
+    }
+
+    if Path::new("/var/log/journal").is_dir() {
+        let (log_b, log_c) = dir_size_and_count(Path::new("/var/log/journal"));
+        categories.push(CleanerCategory {
             id: "system_logs".into(),
             name: "Logs Antigos do Sistema".into(),
             description: "Reduz logs do systemd journal mantendo os últimos 7 dias".into(),
@@ -2582,8 +2694,10 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
             item_count: log_c,
             requires_root: true,
             default_selected: false,
-        },
-    ]
+        });
+    }
+
+    categories
 }
 
 #[tauri::command]
@@ -2608,6 +2722,8 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
         let mut cleaned_ids = Vec::new();
         let mut errors = Vec::new();
         let mut need_apt = false;
+        let mut need_pacman = false;
+        let mut need_dnf = false;
         let mut need_logs = false;
 
         for id in &category_ids {
@@ -2681,13 +2797,17 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
                     cleaned_ids.push(id.clone());
                 }
                 "apt_cache" => need_apt = true,
+                "pacman_cache" => need_pacman = true,
+                "dnf_cache" => need_dnf = true,
                 "system_logs" => need_logs = true,
                 _ => {}
             }
         }
 
-        if need_apt || need_logs {
+        if need_apt || need_pacman || need_dnf || need_logs {
             let apt_before = if need_apt { measure_apt_cache().0 } else { 0 };
+            let pacman_before = if need_pacman { measure_pacman_cache().0 } else { 0 };
+            let dnf_before = if need_dnf { measure_dnf_cache().0 } else { 0 };
             let logs_before = if need_logs {
                 dir_size_and_count(Path::new("/var/log/journal")).0
             } else {
@@ -2696,6 +2816,12 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
             let mut cmds = Vec::new();
             if need_apt {
                 cmds.push("apt-get clean");
+            }
+            if need_pacman {
+                cmds.push("if command -v paccache >/dev/null 2>&1; then paccache -rk1; else pacman -Sc --noconfirm; fi");
+            }
+            if need_dnf {
+                cmds.push("dnf clean packages");
             }
             if need_logs {
                 cmds.push("journalctl --vacuum-time=7d");
@@ -2707,6 +2833,16 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
                         let after = measure_apt_cache().0;
                         freed_bytes = freed_bytes.saturating_add(apt_before.saturating_sub(after));
                         cleaned_ids.push("apt_cache".into());
+                    }
+                    if need_pacman {
+                        let after = measure_pacman_cache().0;
+                        freed_bytes = freed_bytes.saturating_add(pacman_before.saturating_sub(after));
+                        cleaned_ids.push("pacman_cache".into());
+                    }
+                    if need_dnf {
+                        let after = measure_dnf_cache().0;
+                        freed_bytes = freed_bytes.saturating_add(dnf_before.saturating_sub(after));
+                        cleaned_ids.push("dnf_cache".into());
                     }
                     if need_logs {
                         let after = dir_size_and_count(Path::new("/var/log/journal")).0;
@@ -3062,5 +3198,42 @@ mod tests {
         assert!(is_newer_version("0.2.0", "v0.2.1"));
         assert!(!is_newer_version("0.2.0", "0.2.0"));
         assert!(!is_newer_version("0.2.0", "0.1.9"));
+    }
+
+    #[test]
+    fn sanitize_appimage_env_strips_bundled_vars() {
+        let mut cmd = Command::new("echo");
+        cmd.env("LD_LIBRARY_PATH", "/tmp/.mount_Cascade/usr/lib");
+        cmd.env("GIO_EXTRA_MODULES", "/tmp/.mount_Cascade/usr/lib/gio/modules");
+        cmd.env("GTK_PATH", "/tmp/.mount_Cascade/usr/lib/gtk-3.0");
+        sanitize_appimage_env(&mut cmd);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for var in ["LD_LIBRARY_PATH", "GIO_EXTRA_MODULES", "GTK_PATH"] {
+            assert!(
+                envs.iter().any(|(k, v)| *k == var && v.is_none()),
+                "expected {var} to be removed"
+            );
+        }
+    }
+
+    #[test]
+    fn dir_size_and_count_does_not_delete_symlinks() {
+        let d = std::env::temp_dir().join(format!("cascade-symlink-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let target = d.join("real.txt");
+        let link = d.join("link.txt");
+        fs::write(&target, vec![1u8; 42]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let (bytes, count) = dir_size_and_count(&d);
+        assert_eq!(bytes, 42);
+        #[cfg(unix)]
+        {
+            assert_eq!(count, 2);
+            assert!(fs::symlink_metadata(&link).is_ok());
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 }

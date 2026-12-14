@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
 import { useI18n } from "../i18n";
 import type {
   ColumnData,
@@ -28,6 +29,7 @@ interface Props {
   gridRef: RefObject<HTMLDivElement | null>;
   onSort: (key: SortKey) => void;
   onSelect: (entry: FileEntry, mods?: SelectModifiers) => void;
+  onSelectPaths: (paths: string[]) => void;
   onOpen: (entry: FileEntry) => void;
   onContext: (e: React.MouseEvent, entry: FileEntry | null, columnPath: string) => void;
   onDragStart: (e: React.DragEvent, entry: FileEntry, col: ColumnData) => void;
@@ -45,6 +47,12 @@ export function TraditionalView(p: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const isVirtualCol = p.column.path.startsWith("cascade://");
+
+  const { marqueeRect, handlePointerDown, handleClickCapture } = useMarqueeSelection({
+    itemSelector: p.mode === "list" ? ".list-row" : ".grid-card",
+    getInitialSelected: () => p.column.selectedPaths,
+    onSelectPaths: p.onSelectPaths,
+  });
 
   useEffect(() => {
     const clear = () => setDropTarget(null);
@@ -68,6 +76,7 @@ export function TraditionalView(p: Props) {
 
   const itemProps = (e: FileEntry) => ({
     draggable: true,
+    "data-entry-path": e.path,
     onClick: (ev: React.MouseEvent) =>
       p.onSelect(e, { ctrl: ev.ctrlKey || ev.metaKey, shift: ev.shiftKey }),
     onDoubleClick: () => p.onOpen(e),
@@ -119,10 +128,13 @@ export function TraditionalView(p: Props) {
     <div
       className={
         (p.mode === "list" ? "list-view" : "grid-view") +
-        (dropTarget === p.column.path ? " drop-target" : "")
+        (dropTarget === p.column.path ? " drop-target" : "") +
+        (marqueeRect ? " marquee-active" : "")
       }
       data-icon-scale={p.iconScale}
       ref={root}
+      onPointerDown={handlePointerDown}
+      onClickCapture={handleClickCapture}
       onContextMenu={(ev) => p.onContext(ev, null, p.column.path)}
       onDragOver={(ev) => {
         if (isVirtualCol) return;
@@ -221,6 +233,7 @@ export function TraditionalView(p: Props) {
           ))}
         </div>
       )}
+      {marqueeRect && <div className="marquee-box" style={marqueeRect} />}
     </div>
   );
 }

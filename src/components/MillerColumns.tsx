@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
 import { useI18n } from "../i18n";
 import type { ColumnData, FileEntry, SelectModifiers, SortState, TagDef } from "../types/files";
 import { sortEntries } from "../utils/format";
@@ -18,6 +19,7 @@ interface Props {
   tagAssignments: Record<string, string[]>;
   cacheBust: number;
   onSelect: (colIndex: number, entry: FileEntry, mods?: SelectModifiers) => void;
+  onSelectPaths: (colIndex: number, paths: string[]) => void;
   onOpen: (entry: FileEntry) => void;
   onContext: (e: React.MouseEvent, entry: FileEntry | null, columnPath: string) => void;
   onFocusColumn: (colIndex: number) => void;
@@ -42,6 +44,7 @@ export function MillerColumns({
   tagAssignments,
   cacheBust,
   onSelect,
+  onSelectPaths,
   onOpen,
   onContext,
   onFocusColumn,
@@ -69,6 +72,13 @@ export function MillerColumns({
 
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const marqueeColRef = useRef<number>(0);
+
+  const { marqueeRect, handlePointerDown, handleClickCapture } = useMarqueeSelection({
+    itemSelector: ".row",
+    getInitialSelected: () => columnsRef.current[marqueeColRef.current]?.selectedPaths ?? [],
+    onSelectPaths: (paths) => onSelectPaths(marqueeColRef.current, paths),
+  });
 
   useEffect(() => {
     const clear = () => setDropTarget(null);
@@ -254,9 +264,15 @@ export function MillerColumns({
               className={
                 "column" +
                 (i === activeIndex ? " active" : "") +
-                (dropTarget === col.path ? " drop-target" : "")
+                (dropTarget === col.path ? " drop-target" : "") +
+                (marqueeRect && marqueeColRef.current === i ? " marquee-active" : "")
               }
-              onMouseDown={() => onFocusColumn(i)}
+              onPointerDown={(e) => {
+                marqueeColRef.current = i;
+                onFocusColumn(i);
+                handlePointerDown(e);
+              }}
+              onClickCapture={handleClickCapture}
               onContextMenu={(e) => onContext(e, null, col.path)}
               onDragOver={(e) => {
                 if (isVirtualCol) return;
@@ -288,6 +304,7 @@ export function MillerColumns({
                 <div
                   key={entry.path}
                   draggable
+                  data-entry-path={entry.path}
                   className={
                     "row" +
                     (isSelected ? " selected" : "") +
@@ -370,6 +387,7 @@ export function MillerColumns({
           </div>
         );
       })}
+      {marqueeRect && <div className="marquee-box" style={marqueeRect} />}
     </div>
   );
 }

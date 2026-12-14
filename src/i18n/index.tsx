@@ -89,6 +89,8 @@ const CLEANER_KEYS_BY_ID: Record<string, { name: TranslationKey; desc: Translati
   flatpak_cache: { name: "cleanerFlatpakName", desc: "cleanerFlatpakDesc" },
   user_tmp: { name: "cleanerTmpName", desc: "cleanerTmpDesc" },
   apt_cache: { name: "cleanerAptName", desc: "cleanerAptDesc" },
+  pacman_cache: { name: "cleanerPacmanName", desc: "cleanerPacmanDesc" },
+  dnf_cache: { name: "cleanerDnfName", desc: "cleanerDnfDesc" },
   system_logs: { name: "cleanerLogsName", desc: "cleanerLogsDesc" },
 };
 

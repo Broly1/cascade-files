@@ -60,6 +60,11 @@
     <binary>cascade-files</binary>
   </provides>
   <releases>
+    <release version="0.3.0" date="2026-12-14">
+      <description>
+        <p>Sanitize AppImage environment for host apps and expand Linux terminal support, add multi-distro System Cleaner support (APT, Pacman, DNF) with clean permission handling, and add mouse drag marquee multi-selection across List, Grid, and Columns views.</p>
+      </description>
+    </release>
     <release version="0.2.3" date="2026-12-07">
       <description>
         <p>Automatically copy when dragging files across different disks/filesystems and move within the same disk (Ctrl forces Copy, Shift forces Move).</p>

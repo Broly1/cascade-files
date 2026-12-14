@@ -1186,3 +1186,16 @@ html[data-maximized="true"] .app {
   transform: scale(1.08);
   background: rgba(15, 23, 42, 0.88);
 }
+
+.marquee-active {
+  user-select: none;
+}
+
+.marquee-box {
+  position: fixed;
+  pointer-events: none;
+  z-index: 60;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 4px;
+}

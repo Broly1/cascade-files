@@ -38,6 +38,8 @@ function CategoryIcon({ id }: { id: string }) {
     case "user_tmp":
       return <FileClock size={17} />;
     case "apt_cache":
+    case "pacman_cache":
+    case "dnf_cache":
       return <FolderArchive size={17} />;
     default:
       return <ShieldCheck size={17} />;
