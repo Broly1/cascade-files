@@ -1273,7 +1273,21 @@ html[data-maximized="true"] .app {
 }
 .pop-select:hover { border-color: var(--text-dim); }
 .pop-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pop-select option { background-color: var(--surface-float); color: var(--text); }
+.pop-select { display: block; width: 150px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop-select.open { border-color: var(--accent); }
+.dropdown { position: relative; }
+.dropdown-list {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 80; min-width: 100%;
+  margin: 0; padding: 4px; list-style: none;
+  background: var(--surface-float); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow);
+}
+.dropdown-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 5px 8px; border-radius: 6px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.dropdown-item.active { background: var(--sel-bg); color: var(--sel-fg); }
+.dropdown-item.selected { font-weight: 600; }
 .pop-update-row {
   display: flex;
   align-items: center;

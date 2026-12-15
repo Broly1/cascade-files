@@ -36,6 +36,7 @@ import type {
   ViewMode,
 } from "../types/files";
 import { ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN, clampZoom, zoomMetrics } from "../utils/zoom";
+import { Dropdown } from "./Dropdown";
 import { buildBreadcrumbs } from "../utils/format";
 
 interface Props {
@@ -488,32 +489,29 @@ export function TopBar(p: Props) {
               </div>
               <div className="pop-row">
                 <span>{t("styleLabel")}</span>
-                <select
-                  className="pop-select"
+                <Dropdown<StylePreference>
                   value={p.stylePref}
-                  aria-label={t("styleLabel")}
-                  onChange={(e) => p.onStylePref(e.target.value as StylePreference)}
-                >
-                  <option value="system">{t("styleSystem")}</option>
-                  <option value="cascade">Cascade</option>
-                  <option value="adwaita">{t("styleGnome")}</option>
-                  <option value="breeze">{t("stylePlasma")}</option>
-                </select>
+                  ariaLabel={t("styleLabel")}
+                  onChange={p.onStylePref}
+                  options={[
+                    { value: "system", label: t("styleSystem") },
+                    { value: "cascade", label: "Cascade" },
+                    { value: "adwaita", label: t("styleGnome") },
+                    { value: "breeze", label: t("stylePlasma") },
+                  ]}
+                />
               </div>
               <div className="pop-row">
                 <span>{t("languageLabel")}</span>
-                <select
-                  className="pop-select"
+                <Dropdown<LanguagePreference>
                   value={p.langPref}
-                  aria-label={t("languageLabel")}
-                  onChange={(e) => p.onLangPref(e.target.value as LanguagePreference)}
-                >
-                  {LANGUAGE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.value === "system" ? t("languageSystem") : opt.label}
-                    </option>
-                  ))}
-                </select>
+                  ariaLabel={t("languageLabel")}
+                  onChange={p.onLangPref}
+                  options={LANGUAGE_OPTIONS.map((opt) => ({
+                    value: opt.value,
+                    label: opt.value === "system" ? t("languageSystem") : (opt.label ?? opt.value),
+                  }))}
+                />
               </div>
               {p.stylePref !== "cascade" && (
                 <button className="pop-radio" onClick={p.onToggleSystemIcons}>
