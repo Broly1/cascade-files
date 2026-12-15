@@ -211,14 +211,24 @@ export default function App() {
 
   const home = places.find((p) => p.id === "home")?.path ?? "/";
 
-  const resolvedTheme: ResolvedTheme =
-    themePref === "system"
-      ? systemPrefs.colorScheme !== "unknown"
-        ? systemPrefs.colorScheme
-        : mediaDark
-          ? "dark"
-          : "light"
-      : themePref;
+  const systemTheme: ResolvedTheme =
+    systemPrefs.colorScheme !== "unknown"
+      ? systemPrefs.colorScheme
+      : mediaDark
+        ? "dark"
+        : "light";
+  const resolvedTheme: ResolvedTheme = themePref === "system" ? systemTheme : themePref;
+
+  // The desktop switched between light and dark: follow it again, even after
+  // a manual pick with the top bar's light/dark button.
+  const lastSystemTheme = useRef<ResolvedTheme | null>(null);
+  useEffect(() => {
+    if (!systemPrefsLoaded) return;
+    if (lastSystemTheme.current !== null && lastSystemTheme.current !== systemTheme) {
+      setThemePref("system");
+    }
+    lastSystemTheme.current = systemTheme;
+  }, [systemTheme, systemPrefsLoaded]);
 
   // Match desktop: the user's own colors (below) on Plasma's shapes under KDE
   // and on GNOME's everywhere else; the built-in colors fill what a theme lacks.
@@ -2024,7 +2034,11 @@ export default function App() {
         onNewFolder={() => canWrite && setDialog({ type: "newFolder", parent: activeCol.path })}
         onToggleHidden={() => setShowHidden((v) => !v)}
         onTogglePreview={() => setShowPreview((v) => !v)}
-        onToggleTheme={() => setThemePref(resolvedTheme === "dark" ? "light" : "dark")}
+        onToggleTheme={() => {
+          const next = resolvedTheme === "dark" ? "light" : "dark";
+          // back to the desktop's own mode: follow the desktop again
+          setThemePref(next === systemTheme ? "system" : next);
+        }}
         onThemePref={setThemePref}
         onStylePref={setStylePref}
         glassSupported={glassSupported}
