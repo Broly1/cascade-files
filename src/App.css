@@ -6,6 +6,10 @@
   --accent-fg: #fff;
   --radius: 10px;
 }
+/* Lets WebKit draw native parts (select popups, scrollbars, form controls)
+   in the matching scheme. */
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
 [data-theme="light"] {
   --bg: #F3F1EC;
   --bg-side: #EDEBE6;
@@ -1246,15 +1250,30 @@ html[data-maximized="true"] .app {
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
+/* Drawn entirely by us: a native (GTK-themed) select ignores the app's
+   colors and can render light-on-light in dark mode. */
 .pop-select {
-  background: var(--bg);
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 52%, calc(100% - 9px) 52%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 4px 8px;
+  padding: 4px 24px 4px 8px;
+  font: inherit;
   font-size: 12px;
   max-width: 150px;
+  cursor: pointer;
 }
+.pop-select:hover { border-color: var(--text-dim); }
+.pop-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pop-select option { background-color: var(--surface-float); color: var(--text); }
 .pop-update-row {
   display: flex;
   align-items: center;
