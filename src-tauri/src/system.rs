@@ -98,17 +98,30 @@ fn parse_user_dirs(home: &Path) -> HashMap<String, String> {
     map
 }
 
-fn xdg_dir(dirs_map: &HashMap<String, String>, key: &str, name: &str, fallback: &str) -> String {
+/// An XDG user folder, or `None` when the user turned it off (set it to the
+/// home folder itself, as the XDG spec allows; file managers then hide it).
+/// A folder that is not configured at all is the usual `~/<fallback>`:
+/// `xdg-user-dir` answers the home folder for those, which would make the
+/// place a second Home.
+fn xdg_dir(
+    dirs_map: &HashMap<String, String>,
+    key: &str,
+    name: &str,
+    fallback: &str,
+) -> Option<String> {
+    let home = home_dir();
+    let is_home = |p: &str| Path::new(p.trim_end_matches('/')) == home.as_path() || p == "/";
     if let Some(p) = dirs_map.get(key) {
-        return p.clone();
+        return (!is_home(p)).then(|| p.clone());
     }
-    host_command("xdg-user-dir")
+    let fallback = || home.join(fallback).to_string_lossy().to_string();
+    let found = host_command("xdg-user-dir")
         .arg(name)
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| home_dir().join(fallback).to_string_lossy().to_string())
+        .filter(|s| !s.is_empty() && !is_home(s));
+    Some(found.unwrap_or_else(fallback))
 }
 
 /// XDG user folders (localized paths from user-dirs.dirs) → freedesktop icon
@@ -157,16 +170,22 @@ pub async fn get_sidebar_places() -> Result<Vec<SidebarPlace>, String> {
             icon: icon.into(),
             kind: kind.into(),
         };
-        Ok(vec![
-            p("home", "Pasta pessoal", home.to_string_lossy().to_string(), "home", "standard"),
-            p("recent", "Recentes", RECENT_PATH.into(), "clock", "recent"),
-            p("documents", "Documentos", xdg_dir(&map, "XDG_DOCUMENTS_DIR", "DOCUMENTS", "Documents"), "file-text", "standard"),
-            p("pictures", "Imagens", xdg_dir(&map, "XDG_PICTURES_DIR", "PICTURES", "Pictures"), "image", "standard"),
-            p("music", "Músicas", xdg_dir(&map, "XDG_MUSIC_DIR", "MUSIC", "Music"), "music", "standard"),
-            p("videos", "Vídeos", xdg_dir(&map, "XDG_VIDEOS_DIR", "VIDEOS", "Videos"), "film", "standard"),
-            p("downloads", "Downloads", xdg_dir(&map, "XDG_DOWNLOAD_DIR", "DOWNLOAD", "Downloads"), "download", "standard"),
-            p("trash", "Lixeira", TRASH_PATH.into(), "trash", "trash"),
-        ])
+        let user = |id: &str, name: &str, key: &str, xdg: &str, fallback: &str, icon: &str| {
+            xdg_dir(&map, key, xdg, fallback).map(|path| p(id, name, path, icon, "standard"))
+        };
+        Ok([
+            Some(p("home", "Pasta pessoal", home.to_string_lossy().to_string(), "home", "standard")),
+            Some(p("recent", "Recentes", RECENT_PATH.into(), "clock", "recent")),
+            user("documents", "Documentos", "XDG_DOCUMENTS_DIR", "DOCUMENTS", "Documents", "file-text"),
+            user("pictures", "Imagens", "XDG_PICTURES_DIR", "PICTURES", "Pictures", "image"),
+            user("music", "Músicas", "XDG_MUSIC_DIR", "MUSIC", "Music", "music"),
+            user("videos", "Vídeos", "XDG_VIDEOS_DIR", "VIDEOS", "Videos", "film"),
+            user("downloads", "Downloads", "XDG_DOWNLOAD_DIR", "DOWNLOAD", "Downloads", "download"),
+            Some(p("trash", "Lixeira", TRASH_PATH.into(), "trash", "trash")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3768,6 +3787,18 @@ mod tests {
         assert!(dconf_path_matters("/org/mate/desktop/interface/icon-theme"));
         assert!(dconf_path_matters("/org/")); // a whole-tree reset
         assert!(!dconf_path_matters("/org/gnome/desktop/background/picture-uri"));
+    }
+
+    #[test]
+    fn user_folder_set_to_home_is_turned_off() {
+        let home = home_dir().to_string_lossy().to_string();
+        let mut map = HashMap::new();
+        map.insert("XDG_DOCUMENTS_DIR".to_string(), home.clone());
+        map.insert("XDG_MUSIC_DIR".to_string(), format!("{home}/"));
+        map.insert("XDG_PICTURES_DIR".to_string(), format!("{home}/Fotos"));
+        assert_eq!(xdg_dir(&map, "XDG_DOCUMENTS_DIR", "DOCUMENTS", "Documents"), None);
+        assert_eq!(xdg_dir(&map, "XDG_MUSIC_DIR", "MUSIC", "Music"), None);
+        assert_eq!(xdg_dir(&map, "XDG_PICTURES_DIR", "PICTURES", "Pictures"), Some(format!("{home}/Fotos")));
     }
 
     #[test]
