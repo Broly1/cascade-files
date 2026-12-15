@@ -2463,7 +2463,10 @@ mod appearance_watch {
             "com.system76.CosmicTheme.Light",
             "com.system76.CosmicTk",
         ] {
-            dirs.push(config.join("cosmic").join(comp).join("v1"));
+            // v2 is COSMIC's current theme format, v1 the older one
+            for v in ["v1", "v2"] {
+                dirs.push(config.join("cosmic").join(comp).join(v));
+            }
         }
         dirs
     }

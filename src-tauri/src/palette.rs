@@ -789,8 +789,12 @@ impl Ron {
         }
     }
 
-    /// `(red: .., green: .., blue: .., alpha: ..)` as CSS.
+    /// `(red: .., green: .., blue: .., alpha: ..)` (theme v1) or `"#RRGGBBAA"`
+    /// (theme v2) as CSS.
     fn color(&self) -> Option<String> {
+        if let Ron::Word(w) = self {
+            return hex_color(w.trim_matches('"')).map(Rgba::to_css);
+        }
         Some(
             Rgba {
                 r: self.get("red")?.num()?,
@@ -801,6 +805,21 @@ impl Ron {
             .to_css(),
         )
     }
+}
+
+/// `#RRGGBB` or `#RRGGBBAA`.
+fn hex_color(s: &str) -> Option<Rgba> {
+    let h = s.strip_prefix('#')?;
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
+    Some(Rgba {
+        r: byte(0)?,
+        g: byte(2)?,
+        b: byte(4)?,
+        a: if h.len() == 8 { byte(6)? } else { 1.0 },
+    })
 }
 
 fn ron_tokens(src: &str) -> Vec<String> {
@@ -873,9 +892,10 @@ fn ron_value(t: &[String], pos: &mut usize) -> Option<Ron> {
 }
 
 /// One COSMIC theme setting: the user's file, else the installed default.
+/// COSMIC's current theme format (v2, colors as `"#RRGGBBAA"`) wins over the
+/// old one (v1), which newer COSMIC leaves behind with stale defaults.
 #[cfg(target_os = "linux")]
 fn cosmic_setting(theme: &str, key: &str) -> Option<Ron> {
-    let rel = Path::new(theme).join("v1").join(key);
     let mut bases = vec![home_dir().join(".config/cosmic")];
     let dirs =
         std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
@@ -886,9 +906,10 @@ fn cosmic_setting(theme: &str, key: &str) -> Option<Ron> {
     );
     bases.push(PathBuf::from("/usr/share/cosmic"));
     bases.push(PathBuf::from("/run/host/usr/share/cosmic"));
-    bases
+    ["v2", "v1"]
         .iter()
-        .find_map(|b| fs::read_to_string(b.join(&rel)).ok())
+        .flat_map(|v| bases.iter().map(move |b| b.join(theme).join(v).join(key)))
+        .find_map(|f| fs::read_to_string(f).ok())
         .and_then(|s| Ron::parse(&s))
 }
 
@@ -1133,6 +1154,25 @@ mod tests {
                 .as_deref(),
             Some("#ff0000")
         );
+    }
+
+    #[test]
+    fn reads_cosmic_v2_hex_colors() {
+        // COSMIC's theme v2 writes colors as "#RRGGBBAA" strings
+        let r = Ron::parse(
+            "(\n    base: \"#CBC5B5FF\",\n    component: (\n        base: \"#E7E1D0FF\",\n    ),\n    divider: \"#22160933\",\n    on: \"#040100FF\",\n)",
+        )
+        .unwrap();
+        assert_eq!(r.path(&["base"]).and_then(Ron::color).as_deref(), Some("#cbc5b5"));
+        assert_eq!(
+            r.path(&["component", "base"]).and_then(Ron::color).as_deref(),
+            Some("#e7e1d0")
+        );
+        assert_eq!(
+            r.path(&["divider"]).and_then(Ron::color).as_deref(),
+            Some("rgba(34, 22, 9, 0.200)")
+        );
+        assert_eq!(Ron::parse("\"#123\"").unwrap().color(), None);
     }
 
     #[test]
