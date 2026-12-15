@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { DriveInfo, DriveStorageReport } from "../types/files";
 import { formatBytes } from "../utils/format";
+import { SystemIcon } from "../utils/systemIcons";
 
 const SCAN_PIXELS = (() => {
   const out: { x: number; y: number; phase: number; base: number }[] = [];
@@ -329,7 +330,11 @@ export function StorageView({
             <section key={drv.mountPoint} className="storage-card">
               <div className="storage-card-head">
                 <div className="storage-card-title">
-                  {drv.removable ? <Usb size={18} /> : <HardDrive size={18} />}
+                  <SystemIcon
+                    name={drv.removable ? "drive-removable-media" : "drive-harddisk"}
+                    size={20}
+                    fallback={drv.removable ? <Usb size={18} /> : <HardDrive size={18} />}
+                  />
                   <div>
                     <div className="storage-drive-name">
                       <span>{driveLabel(drv)}</span>

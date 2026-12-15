@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ExternalLink, Folder, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
@@ -231,17 +231,7 @@ export function GalleryView(p: Props) {
           </pre>
         ) : selected.isDir ? (
           <div className="gallery-fallback" onDoubleClick={() => p.onOpen(selected)}>
-            <Folder
-              size={112}
-              className={"ic-folder" + (p.folderColors[selected.path] ? " custom-color" : "")}
-              style={
-                p.folderColors[selected.path]
-                  ? { color: p.folderColors[selected.path] }
-                  : undefined
-              }
-              fill="currentColor"
-              strokeWidth={1}
-            />
+            <FileIcon entry={selected} size={112} folderColor={p.folderColors[selected.path]} />
             <span>{selected.name}</span>
           </div>
         ) : (

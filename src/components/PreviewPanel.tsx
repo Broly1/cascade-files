@@ -1,7 +1,6 @@
 import {
   ExternalLink,
   Files,
-  Folder,
   Maximize2,
   MoreHorizontal,
   Pin,
@@ -318,13 +317,7 @@ export function PreviewPanel({
                   )}
                   {preview.entry.isDir && (
                     <div className="preview-folder">
-                      <Folder
-                        size={72}
-                        className={"ic-folder" + (folderColor ? " custom-color" : "")}
-                        style={folderColor ? { color: folderColor } : undefined}
-                        fill="currentColor"
-                        strokeWidth={1}
-                      />
+                      <FileIcon entry={preview.entry} size={72} folderColor={folderColor} />
                       <span>{preview.childCount ?? 0} {preview.childCount === 1 ? t("itemOne") : t("itemMany")}</span>
                     </div>
                   )}

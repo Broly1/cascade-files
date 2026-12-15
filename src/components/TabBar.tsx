@@ -3,6 +3,7 @@ import { Copy, Folder, Minus, Plus, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api/tauri";
 import { useI18n, type I18nApi } from "../i18n";
+import { SystemIcon, useSystemIcons } from "../utils/systemIcons";
 import type {
   ResolvedTheme,
   TabState,
@@ -39,6 +40,14 @@ function pathForTab(tab: TabState, home: string): string {
   return col?.path ?? home;
 }
 
+/** The tab's icon-theme name: its special folder's (Home, Downloads, ...), Recent, Trash or a folder. */
+function tabIconName(path: string, special: Record<string, string>): string | undefined {
+  if (path === "cascade://recent") return "document-open-recent";
+  if (path === "cascade://trash") return "user-trash";
+  if (path.startsWith("cascade://")) return undefined; // Storage, Cleaner, tags: Cascade's icon
+  return special[path] ?? "folder";
+}
+
 function labelForTab(
   tab: TabState,
   home: string,
@@ -73,6 +82,7 @@ export function TabBar({
   onDropOnPath,
 }: Props) {
   const i18n = useI18n();
+  const sysIcons = useSystemIcons();
   const { t } = i18n;
   const [maximized, setMaximized] = useState(false);
   const [controlsTheme, setControlsTheme] = useState<WindowControlsTheme>(DEFAULT_CONTROLS_THEME);
@@ -399,7 +409,12 @@ export function TabBar({
               }}
               title={label}
             >
-              <Folder size={13} className="tab-ic" />
+              <SystemIcon
+                name={tabIconName(pathForTab(t, home), sysIcons.specialFolders)}
+                size={14}
+                className="tab-ic"
+                fallback={<Folder size={13} className="tab-ic" />}
+              />
               <span className="tab-label">{label}</span>
               {tabs.length > 1 && (
                 <button
