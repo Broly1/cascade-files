@@ -82,6 +82,9 @@ interface Props {
   onToggleTheme: () => void;
   onThemePref: (pref: ThemePreference) => void;
   onStylePref: (pref: StylePreference) => void;
+  glassSupported: boolean;
+  glassEnabled: boolean;
+  onToggleGlass: () => void;
   onLangPref: (pref: LanguagePreference) => void;
   onCheckUpdates: () => void;
 }
@@ -510,6 +513,12 @@ export function TopBar(p: Props) {
                   ))}
                 </select>
               </div>
+              {p.glassSupported && (
+                <button className="pop-radio" onClick={p.onToggleGlass}>
+                  <span className="pop-dot">{p.glassEnabled ? <Check size={12} /> : null}</span>
+                  <span>{t("frostedGlass")}</span>
+                </button>
+              )}
               <div className="ctx-sep" />
               <div className="pop-title">{t("sortTitle")}</div>
               {sortOptions.map(([label, st]) => {

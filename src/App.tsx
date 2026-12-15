@@ -77,6 +77,12 @@ function readStoredStylePref(): StylePreference {
   return v === "system" || v === "cascade" || v === "adwaita" || v === "breeze" ? v : "system";
 }
 
+/** null = automatic (on for COSMIC, whose desktop style is frosted glass). */
+function readStoredGlassPref(): boolean | null {
+  const v = localStorage.getItem("cascade-glass");
+  return v === "on" ? true : v === "off" ? false : null;
+}
+
 function readStoredLangPref(): LanguagePreference {
   const v = localStorage.getItem("cascade-lang-pref");
   return v === "system" || v === "en" || v === "pt-BR" || v === "es" || v === "zh-CN" || v === "ru"
@@ -106,6 +112,8 @@ export default function App() {
   const [showPreview, setShowPreview] = useState(true);
   const [themePref, setThemePref] = useState<ThemePreference>(readStoredThemePref);
   const [stylePref, setStylePref] = useState<StylePreference>(readStoredStylePref);
+  const [glassPref, setGlassPref] = useState<boolean | null>(readStoredGlassPref);
+  const [glassSupported, setGlassSupported] = useState(false);
   const [langPref, setLangPref] = useState<LanguagePreference>(readStoredLangPref);
   const [systemPrefs, setSystemPrefs] = useState<SystemPreferences>({
     colorScheme: "unknown",
@@ -114,6 +122,7 @@ export default function App() {
     appVersion: "0.2.0",
     desktop: "other",
     accentColor: null,
+    uiFont: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   const [mediaDark, setMediaDark] = useState<boolean>(() =>
@@ -199,7 +208,7 @@ export default function App() {
 
   const resolvedStyle: ResolvedStyle =
     stylePref === "system"
-      ? systemPrefs.desktop === "gnome"
+      ? systemPrefs.desktop === "gnome" || systemPrefs.desktop === "cosmic"
         ? "adwaita"
         : systemPrefs.desktop === "kde"
           ? "breeze"
@@ -1386,7 +1395,45 @@ export default function App() {
     } else {
       root.style.removeProperty("--sys-accent");
     }
-  }, [resolvedStyle, stylePref, systemPrefs.accentColor]);
+    // Desktop styles use the desktop's own UI font through fontconfig, so text
+    // is hinted like native apps (the bundled Inter web font renders softer).
+    if (resolvedStyle !== "cascade" && systemPrefs.uiFont) {
+      root.style.setProperty("--font", `"${systemPrefs.uiFont}", system-ui, sans-serif`);
+    } else {
+      root.style.removeProperty("--font");
+    }
+  }, [resolvedStyle, stylePref, systemPrefs.accentColor, systemPrefs.uiFont]);
+
+  const glassEnabled = glassPref ?? systemPrefs.desktop === "cosmic";
+
+  useEffect(() => {
+    if (glassPref === null) localStorage.removeItem("cascade-glass");
+    else localStorage.setItem("cascade-glass", glassPref ? "on" : "off");
+  }, [glassPref]);
+
+  // Compositor blur behind the window; the CSS turns translucent only when the
+  // compositor actually blurs, so unsupported desktops keep a solid window.
+  useEffect(() => {
+    if (!systemPrefsLoaded) return;
+    const root = document.documentElement;
+    const radius =
+      parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12;
+    let cancelled = false;
+    api
+      .setWindowGlass(glassEnabled, Math.round(radius))
+      .then((status) => {
+        if (cancelled) return;
+        setGlassSupported(status.supported);
+        if (status.active) root.dataset.glass = "true";
+        else delete root.dataset.glass;
+      })
+      .catch(() => {
+        if (!cancelled) delete root.dataset.glass;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [glassEnabled, resolvedStyle, systemPrefsLoaded]);
 
   useEffect(() => {
     const unlisten = listen<SystemPreferences>("system-appearance-changed", (ev) => {
@@ -1898,6 +1945,9 @@ export default function App() {
         onToggleTheme={() => setThemePref(resolvedTheme === "dark" ? "light" : "dark")}
         onThemePref={setThemePref}
         onStylePref={setStylePref}
+        glassSupported={glassSupported}
+        glassEnabled={glassEnabled}
+        onToggleGlass={() => setGlassPref(!glassEnabled)}
         onLangPref={setLangPref}
         onCheckUpdates={() => void handleManualUpdateCheck()}
       />

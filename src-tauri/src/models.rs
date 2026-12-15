@@ -149,10 +149,12 @@ pub struct SystemPreferences {
     pub locale: Option<String>,
     pub is_flatpak: bool,
     pub app_version: String,
-    /// "gnome", "kde" or "other".
+    /// "gnome", "kde", "cosmic" or "other".
     pub desktop: String,
     /// The desktop's accent color as `#rrggbb`, when it exposes one.
     pub accent_color: Option<String>,
+    /// The desktop's interface font family, when known.
+    pub ui_font: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

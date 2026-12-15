@@ -1846,20 +1846,101 @@ fn detect_system_accent_color() -> Option<String> {
     }
 }
 
+/// Keeps a font family name safe to embed in a CSS string.
+fn clean_font_family(raw: &str) -> Option<String> {
+    let name: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\\' | '\'' | ';' | '{' | '}' | '<' | '>'))
+        .collect();
+    let name = name.trim();
+    (!name.is_empty() && name.len() <= 80).then(|| name.to_string())
+}
+
+/// COSMIC stores the interface font as RON: `(family: "Open Sans", weight: Normal, ...)`.
+fn parse_cosmic_font(ron: &str) -> Option<String> {
+    let rest = &ron[ron.find("family")? ..];
+    let start = rest.find('"')? + 1;
+    let end = start + rest[start..].find('"')?;
+    clean_font_family(&rest[start..end])
+}
+
+/// gsettings `font-name`, e.g. `Cantarell 11` or `Noto Sans Bold 10`: drop the size.
+fn parse_gnome_font(value: &str) -> Option<String> {
+    let mut parts: Vec<&str> = value.split_whitespace().collect();
+    if parts.last().is_some_and(|p| p.parse::<f32>().is_ok()) {
+        parts.pop();
+    }
+    clean_font_family(&parts.join(" "))
+}
+
+/// kdeglobals `[General] font=Noto Sans,10,-1,5,400,...`: the family is the first field.
+fn parse_kde_font(content: &str) -> Option<String> {
+    let mut section = String::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_ascii_lowercase();
+            continue;
+        }
+        if section == "general" {
+            if let Some(v) = line.strip_prefix("font=") {
+                return clean_font_family(v.split(',').next().unwrap_or(""));
+            }
+        }
+    }
+    None
+}
+
+/// The desktop's interface font family, so desktop styles can render text
+/// with the system font (hinted by fontconfig) instead of a bundled web font.
+fn detect_ui_font() -> Option<String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match detect_desktop() {
+            "cosmic" => {
+                let user = home_dir().join(".config/cosmic/com.system76.CosmicTk/v1/interface_font");
+                let system = Path::new("/usr/share/cosmic/com.system76.CosmicTk/v1/interface_font");
+                fs::read_to_string(user)
+                    .ok()
+                    .or_else(|| fs::read_to_string(system).ok())
+                    .as_deref()
+                    .and_then(parse_cosmic_font)
+                    // libcosmic's built-in default.
+                    .or_else(|| Some("Open Sans".into()))
+            }
+            "kde" => fs::read_to_string(home_dir().join(".config/kdeglobals"))
+                .ok()
+                .as_deref()
+                .and_then(parse_kde_font)
+                .or_else(|| Some("Noto Sans".into())),
+            _ => read_gsetting("org.gnome.desktop.interface", "font-name")
+                .as_deref()
+                .and_then(parse_gnome_font),
+        }
+    }
+}
+
 fn parse_desktop_name(raw: &str) -> Option<&'static str> {
     for part in raw.split(':') {
         let p = part.trim().to_ascii_lowercase();
         if p == "kde" || p.contains("plasma") {
             return Some("kde");
         }
-        if p == "gnome" || p.contains("gnome") || p == "unity" || p == "pantheon" || p == "budgie" || p == "cosmic" {
+        if p == "cosmic" {
+            return Some("cosmic");
+        }
+        if p == "gnome" || p.contains("gnome") || p == "unity" || p == "pantheon" || p == "budgie" {
             return Some("gnome");
         }
     }
     None
 }
 
-/// "gnome", "kde" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
+/// "gnome", "kde", "cosmic" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
 /// sandboxes and AppImages alike.
 pub(crate) fn detect_desktop() -> &'static str {
     for var in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"] {
@@ -1922,6 +2003,38 @@ fn detect_system_locale() -> Option<String> {
     None
 }
 
+/// Reads a COSMIC toolkit flag such as `show_minimize` (stored as `true`/`false`).
+#[cfg(target_os = "linux")]
+fn read_cosmic_tk_flag(key: &str) -> Option<bool> {
+    let user = home_dir().join(".config/cosmic/com.system76.CosmicTk/v1").join(key);
+    let system = Path::new("/usr/share/cosmic/com.system76.CosmicTk/v1").join(key);
+    let raw = fs::read_to_string(user).or_else(|_| fs::read_to_string(system)).ok()?;
+    parse_cosmic_bool(&raw)
+}
+
+fn parse_cosmic_bool(raw: &str) -> Option<bool> {
+    match raw.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// COSMIC's window buttons: always on the right, close always shown,
+/// minimize and maximize on unless turned off in COSMIC Settings.
+#[cfg(target_os = "linux")]
+fn cosmic_button_layout() -> (String, Vec<String>) {
+    let mut buttons = Vec::new();
+    if read_cosmic_tk_flag("show_minimize").unwrap_or(true) {
+        buttons.push("minimize".to_string());
+    }
+    if read_cosmic_tk_flag("show_maximize").unwrap_or(true) {
+        buttons.push("maximize".to_string());
+    }
+    buttons.push("close".to_string());
+    ("right".to_string(), buttons)
+}
+
 fn detect_window_controls_theme() -> WindowControlsTheme {
     #[cfg(not(target_os = "linux"))]
     {
@@ -1937,13 +2050,23 @@ fn detect_window_controls_theme() -> WindowControlsTheme {
     }
     #[cfg(target_os = "linux")]
     {
-        let (side, buttons) = read_gsetting("org.gnome.desktop.wm.preferences", "button-layout")
-            .map(|v| parse_button_layout(&v))
-            .or_else(|| {
-                fs::read_to_string(home_dir().join(".config/kwinrc"))
-                    .ok()
-                    .and_then(|c| parse_kwin_button_layout(&c))
-            })
+        // Follow the running desktop's own setting: COSMIC and Plasma keep
+        // theirs outside gsettings, whose GNOME default is close-only.
+        let gnome_layout = || {
+            read_gsetting("org.gnome.desktop.wm.preferences", "button-layout")
+                .map(|v| parse_button_layout(&v))
+        };
+        let kwin_layout = || {
+            fs::read_to_string(home_dir().join(".config/kwinrc"))
+                .ok()
+                .and_then(|c| parse_kwin_button_layout(&c))
+        };
+        let layout = match detect_desktop() {
+            "cosmic" => Some(cosmic_button_layout()),
+            "kde" => kwin_layout().or_else(gnome_layout),
+            _ => gnome_layout().or_else(kwin_layout),
+        };
+        let (side, buttons) = layout
             .unwrap_or_else(|| {
                 (
                     "right".into(),
@@ -2046,6 +2169,7 @@ fn collect_system_preferences() -> SystemPreferences {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         desktop: detect_desktop().to_string(),
         accent_color: detect_system_accent_color(),
+        ui_font: detect_ui_font(),
     }
 }
 
@@ -3341,10 +3465,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_cosmic_flags() {
+        assert_eq!(parse_cosmic_bool("true\n"), Some(true));
+        assert_eq!(parse_cosmic_bool("false"), Some(false));
+        assert_eq!(parse_cosmic_bool("(oops)"), None);
+    }
+
+    #[test]
+    fn parses_desktop_fonts() {
+        assert_eq!(
+            parse_cosmic_font(r#"(family: "Fira Sans", weight: Normal, stretch: Normal, style: Normal)"#),
+            Some("Fira Sans".into())
+        );
+        assert_eq!(parse_cosmic_font(""), None);
+        assert_eq!(parse_gnome_font("Cantarell 11"), Some("Cantarell".into()));
+        assert_eq!(parse_gnome_font("Noto Sans Bold 10.5"), Some("Noto Sans Bold".into()));
+        assert_eq!(
+            parse_kde_font("[General]\nfont=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\n"),
+            Some("Noto Sans".into())
+        );
+        assert_eq!(parse_kde_font("[KDE]\nfont=Nope,10\n"), None);
+        assert_eq!(clean_font_family("Evil\"; } body {"), Some("Evil  body".into()));
+    }
+
+    #[test]
     fn parses_desktop_names() {
         assert_eq!(parse_desktop_name("KDE"), Some("kde"));
         assert_eq!(parse_desktop_name("ubuntu:GNOME"), Some("gnome"));
         assert_eq!(parse_desktop_name("plasmawayland"), Some("kde"));
+        assert_eq!(parse_desktop_name("COSMIC"), Some("cosmic"));
         assert_eq!(parse_desktop_name("XFCE"), None);
     }
 

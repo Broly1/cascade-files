@@ -237,8 +237,15 @@ export interface SystemPreferences {
   locale: string | null;
   isFlatpak: boolean;
   appVersion: string;
-  desktop: "gnome" | "kde" | "other";
+  desktop: "gnome" | "kde" | "cosmic" | "other";
   accentColor: string | null;
+  uiFont: string | null;
+}
+
+export interface GlassStatus {
+  /** The compositor can blur behind the window (ext-background-effect-v1). */
+  supported: boolean;
+  active: boolean;
 }
 
 export interface UpdateInfo {

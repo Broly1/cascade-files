@@ -154,6 +154,14 @@
   --scrollbar-hover: rgba(255, 255, 255, 0.45);
 }
 
+/* Native apps use regular weights; Cascade's medium weights suit Inter only. */
+[data-style="adwaita"] .side-item,
+[data-style="breeze"] .side-item { font-weight: 400; }
+[data-style="adwaita"] .side-item.active,
+[data-style="breeze"] .side-item.active { font-weight: 500; }
+[data-style="adwaita"] .row,
+[data-style="breeze"] .row { font-weight: 400; }
+
 [data-style="breeze"] {
   --font: "Noto Sans", "Inter Variable", "Inter", system-ui, sans-serif;
   --mono: "Hack", "Noto Sans Mono", "DejaVu Sans Mono", ui-monospace, monospace;
@@ -226,6 +234,22 @@
   --scrollbar-thumb: #4d5257;
   --scrollbar-hover: var(--accent);
 }
+
+/* ---- Frosted glass ----------------------------------------------------------
+   Set only while the compositor blurs behind the window (COSMIC Frosted Glass,
+   Plasma 6.7+). The window base turns translucent; chrome gets a light extra
+   tint on top so the sidebar and bars read slightly more solid. */
+html[data-glass="true"] body { background: transparent; }
+html[data-glass="true"] .app { background: color-mix(in srgb, var(--bg) 62%, transparent); }
+html[data-glass="true"] .sidebar,
+html[data-glass="true"] .gallery-strip { background: color-mix(in srgb, var(--bg-side) 40%, transparent); }
+html[data-glass="true"] .tabbar,
+html[data-glass="true"] .topbar,
+html[data-glass="true"] .statusbar,
+html[data-glass="true"] .trash-banner,
+html[data-glass="true"] .search-banner { background: color-mix(in srgb, var(--bg-top) 40%, transparent); }
+html[data-glass="true"] .preview { background: color-mix(in srgb, var(--panel) 35%, transparent); }
+html[data-glass="true"] .list-header { background: color-mix(in srgb, var(--bg) 85%, transparent); }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }

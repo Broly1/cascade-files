@@ -7,6 +7,7 @@ import type {
   DriveStorageReport,
   FileEntry,
   FilePreview,
+  GlassStatus,
   InitialTarget,
   NetworkMount,
   SidebarPlace,
@@ -20,6 +21,8 @@ import type {
 
 export const api = {
   showMainWindow: () => invoke<void>("show_main_window"),
+  setWindowGlass: (enabled: boolean, radius: number) =>
+    invoke<GlassStatus>("set_window_glass", { enabled, radius }),
   renderPdfPage: (path: string, page: number, maxDim: number) =>
     invoke<string>("render_pdf_page", { path, page, maxDim }),
   listDirectory: (path: string, showHidden: boolean) =>

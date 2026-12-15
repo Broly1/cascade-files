@@ -31,6 +31,10 @@ flate2 = "1"
 gtk = "0.19"
 gdk = "0.19"
 gdk-pixbuf = "0.22"
+# Frosted glass (compositor blur) via ext-background-effect-v1 on GTK's Wayland connection.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

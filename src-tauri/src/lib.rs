@@ -1,4 +1,6 @@
 mod fs_ops;
+#[cfg(target_os = "linux")]
+mod glass;
 mod media_server;
 mod models;
 mod psd_preview;
@@ -118,6 +120,46 @@ fn show_main_window(window: tauri::WebviewWindow) {
     reveal_window(&window);
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GlassStatus {
+    supported: bool,
+    active: bool,
+}
+
+/// Requests (or drops) compositor blur behind the window. Runs on the GTK
+/// main thread, which owns the window's Wayland surface.
+#[tauri::command]
+async fn set_window_glass(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    radius: u32,
+) -> Result<GlassStatus, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let win = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let _ = tx.send(glass::set(&win, enabled, radius));
+            })
+            .map_err(|e| e.to_string())?;
+        let s = rx.recv().map_err(|e| e.to_string())?;
+        if cfg!(debug_assertions) || std::env::var_os("CASCADE_DEBUG").is_some() {
+            eprintln!(
+                "[glass] requested={enabled} radius={radius} supported={} active={}",
+                s.supported, s.active
+            );
+        }
+        Ok(GlassStatus { supported: s.supported, active: s.active })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, enabled, radius);
+        Ok(GlassStatus { supported: false, active: false })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -153,6 +195,8 @@ pub fn run() {
             let win_clone = win.clone();
             win.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) => {
+                    #[cfg(target_os = "linux")]
+                    glass::refresh(&win_clone);
                     if WINDOW_READY.load(Ordering::SeqCst) {
                         save_window_state(&win_clone);
                     }
@@ -168,6 +212,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             show_main_window,
+            set_window_glass,
             fs_ops::list_directory,
             fs_ops::get_file_preview,
             fs_ops::render_pdf_page,
