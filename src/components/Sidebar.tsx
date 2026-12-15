@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import type { DriveInfo, NetworkMount, SidebarPlace, TagDef } from "../types/files";
 import { formatBytes } from "../utils/format";
-import { PlaceIcon } from "./FileIcon";
+import { ThemedPlaceIcon } from "./FileIcon";
+import { SystemIcon } from "../utils/systemIcons";
 
 const DEFAULT_TAG_IDS = new Set(["red", "orange", "yellow", "green", "blue", "purple", "gray"]);
 
@@ -120,7 +121,7 @@ export function Sidebar(p: Props) {
           item(
             pl.id,
             pl.path,
-            <PlaceIcon name={pl.icon} />,
+            <ThemedPlaceIcon placeId={pl.id} icon={pl.icon} />,
             placeLabel(pl.id, pl.name),
             undefined,
             dropProps(
@@ -148,7 +149,15 @@ export function Sidebar(p: Props) {
           return item(
             "pin" + path,
             path,
-            <Pin size={15} strokeWidth={1.8} style={fcol ? { color: fcol } : undefined} />,
+            fcol ? (
+              <Pin size={15} strokeWidth={1.8} style={{ color: fcol }} />
+            ) : (
+              <SystemIcon
+                name="folder"
+                size={16}
+                fallback={<Pin size={15} strokeWidth={1.8} />}
+              />
+            ),
             path.split("/").pop() || path,
             <button
               className="side-x"
@@ -190,7 +199,11 @@ export function Sidebar(p: Props) {
                 p.onDropOnPath(d.mountPoint, copy, dt, forceMove),
               )}
             >
-              <HardDrive size={15} strokeWidth={1.8} />
+              <SystemIcon
+                name={d.removable ? "drive-removable-media" : "drive-harddisk"}
+                size={16}
+                fallback={<HardDrive size={15} strokeWidth={1.8} />}
+              />
               <div className="drive-main">
                 <span className="side-label">{driveLabel(d)}</span>
                 <div className="usage">
@@ -223,7 +236,11 @@ export function Sidebar(p: Props) {
           item(
             "net" + n.path,
             n.path,
-            <Network size={15} strokeWidth={1.8} />,
+            <SystemIcon
+              name="folder-remote"
+              size={16}
+              fallback={<Network size={15} strokeWidth={1.8} />}
+            />,
             n.name,
             <span className="badge">{n.protocol}</span>,
             dropProps("net" + n.path, (copy, dt, forceMove) =>

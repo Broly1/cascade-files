@@ -25,6 +25,16 @@ export function iconKeyForFile(name: string): string {
 }
 
 const resolved = new Map<string, string | null>();
+/** Bumped when the icon theme changes, so mounted icons re-resolve. */
+let epoch = 0;
+const resetSubs = new Set<() => void>();
+
+/** Drops resolved file-type icons (the icon theme changed) and re-renders users. */
+export function resetThemeFileIcons() {
+  resolved.clear();
+  epoch += 1;
+  for (const fn of resetSubs) fn();
+}
 const pending = new Set<string>();
 const inFlight = new Set<string>();
 const listeners = new Map<string, Set<() => void>>();
@@ -73,6 +83,14 @@ export function useThemeFileIcon(fileName: string, enabled: boolean): string | n
   const [, bump] = useState(0);
 
   useEffect(() => {
+    const onReset = () => bump((n) => n + 1);
+    resetSubs.add(onReset);
+    return () => {
+      resetSubs.delete(onReset);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!enabled || !key || resolved.has(key)) return;
     let set = listeners.get(key);
     if (!set) {
@@ -92,7 +110,9 @@ export function useThemeFileIcon(fileName: string, enabled: boolean): string | n
         if (s.size === 0) listeners.delete(key);
       }
     };
-  }, [key, enabled]);
+    // epoch: re-request after the icon theme changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled, epoch]);
 
   return enabled && key ? (resolved.get(key) ?? null) : null;
 }

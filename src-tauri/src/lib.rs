@@ -1,4 +1,5 @@
 mod fs_ops;
+mod icons;
 #[cfg(target_os = "linux")]
 mod glass;
 mod media_server;
@@ -231,6 +232,7 @@ pub fn run() {
             fs_ops::rotate_image_left,
             fs_ops::get_image_thumbnail,
             system::get_sidebar_places,
+            system::get_special_folders,
             system::list_drives,
             system::eject_drive,
             system::list_network_mounts,
@@ -248,6 +250,7 @@ pub fn run() {
             system::resolve_mime_icons,
             system::get_window_controls_theme,
             system::get_system_preferences,
+            icons::resolve_named_icons,
             system::check_for_updates,
             system::get_tags_store,
             system::save_tags_store,

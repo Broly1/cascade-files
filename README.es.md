@@ -86,7 +86,7 @@
 - **Transferencias en Segundo Plano:** Copia y movimiento por bloques con progreso, velocidad y botón **Cancelar** sin congelar la interfaz.
 - **Barra de Ruta Editable y Copiable:** Haz clic en el espacio vacío (`Ctrl+L`) o copia la ruta en un clic (`Ctrl+Shift+C`).
 - **Zoom de Iconos como en Dolphin:** `Ctrl++` / `Ctrl+-` / `Ctrl+0` (también `Ctrl+Shift+=` y `Ctrl`+rueda del ratón) o el control deslizante de la barra de estado, hasta miniaturas de 224 px.
-- **Se Integra con tu Escritorio:** Por defecto sigue tu escritorio — aspecto **GNOME (Adwaita)** o **Plasma (Breeze)**, modo claro/oscuro y color de acento del sistema, actualizados al instante. También puedes elegir el estilo propio de Cascade, GNOME o Plasma en **Apariencia → Estilo**.
+- **Se Integra con tu Escritorio:** Por defecto sigue tu escritorio — aspecto **GNOME (Adwaita)** o **Plasma (Breeze)**, modo claro/oscuro y color de acento del sistema, actualizados al instante. También puedes elegir el estilo propio de Cascade, GNOME o Plasma en **Apariencia → Estilo**. Usa tu **tema de iconos** (Breeze, Papirus, Cosmic, Mint-Y…) en KDE, GNOME, COSMIC, XFCE, Cinnamon y MATE; el estilo Cascade mantiene sus propios iconos.
 
 ---
 

@@ -237,9 +237,10 @@ export interface SystemPreferences {
   locale: string | null;
   isFlatpak: boolean;
   appVersion: string;
-  desktop: "gnome" | "kde" | "cosmic" | "other";
+  desktop: "gnome" | "kde" | "cosmic" | "xfce" | "cinnamon" | "mate" | "other";
   accentColor: string | null;
   uiFont: string | null;
+  iconTheme: string | null;
 }
 
 export interface GlassStatus {

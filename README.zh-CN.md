@@ -86,7 +86,7 @@
 - **后台异步传输：** 大文件复制/移动在后台分块执行，配备实时进度卡片与取消按钮，界面不卡顿。
 - **可编辑路径栏：** 点击路径栏空白处（或 `Ctrl+L`）编辑路径，支持一键复制路径（`Ctrl+Shift+C`）。
 - **类似 Dolphin 的图标缩放：** `Ctrl++` / `Ctrl+-` / `Ctrl+0`（也支持 `Ctrl+Shift+=` 与 `Ctrl`+鼠标滚轮），或使用状态栏滑块，最大可放大到 224 px 缩略图。
-- **融入你的桌面：** 默认跟随桌面环境——**GNOME (Adwaita)** 或 **Plasma (Breeze)** 风格、浅色/深色模式与系统强调色，修改后实时生效。也可在 **外观 → 风格** 中手动选择 Cascade 原生风格、GNOME 或 Plasma。
+- **融入你的桌面：** 默认跟随桌面环境——**GNOME (Adwaita)** 或 **Plasma (Breeze)** 风格、浅色/深色模式与系统强调色，修改后实时生效。也可在 **外观 → 风格** 中手动选择 Cascade 原生风格、GNOME 或 Plasma。并会使用你的**图标主题**（Breeze、Papirus、Cosmic、Mint-Y…），支持 KDE、GNOME、COSMIC、XFCE、Cinnamon 与 MATE；Cascade 风格保留自带图标。
 
 ---
 

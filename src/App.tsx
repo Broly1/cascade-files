@@ -50,6 +50,8 @@ import type {
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
 import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
+import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
+import { resetThemeFileIcons } from "./utils/iconCache";
 import "./App.css";
 
 const isVirtual = (p: string) => p.startsWith("cascade://");
@@ -83,6 +85,10 @@ function readStoredGlassPref(): boolean | null {
   return v === "on" ? true : v === "off" ? false : null;
 }
 
+function readStoredSystemIconsPref(): boolean {
+  return localStorage.getItem("cascade-system-icons") !== "off";
+}
+
 function readStoredLangPref(): LanguagePreference {
   const v = localStorage.getItem("cascade-lang-pref");
   return v === "system" || v === "en" || v === "pt-BR" || v === "es" || v === "zh-CN" || v === "ru"
@@ -114,6 +120,9 @@ export default function App() {
   const [stylePref, setStylePref] = useState<StylePreference>(readStoredStylePref);
   const [glassPref, setGlassPref] = useState<boolean | null>(readStoredGlassPref);
   const [glassSupported, setGlassSupported] = useState(false);
+  const [systemIconsPref, setSystemIconsPref] = useState<boolean>(readStoredSystemIconsPref);
+  const [systemIconUrls, setSystemIconUrls] = useState<Record<string, string>>({});
+  const [specialFolders, setSpecialFolders] = useState<Record<string, string>>({});
   const [langPref, setLangPref] = useState<LanguagePreference>(readStoredLangPref);
   const [systemPrefs, setSystemPrefs] = useState<SystemPreferences>({
     colorScheme: "unknown",
@@ -123,6 +132,7 @@ export default function App() {
     desktop: "other",
     accentColor: null,
     uiFont: null,
+    iconTheme: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   const [mediaDark, setMediaDark] = useState<boolean>(() =>
@@ -1436,6 +1446,62 @@ export default function App() {
   }, [glassEnabled, resolvedStyle, systemPrefsLoaded]);
 
   useEffect(() => {
+    localStorage.setItem("cascade-system-icons", systemIconsPref ? "on" : "off");
+  }, [systemIconsPref]);
+
+  // Picking the Cascade style explicitly means Cascade's own icons; every
+  // other style (including Match desktop on XFCE/Cinnamon) uses the theme's.
+  const systemIconsActive = systemIconsPref && stylePref !== "cascade";
+  // Icons from the user's icon theme. The backend points GTK at the desktop's
+  // theme before answering, so file-type icons follow it too.
+  const prevIconTheme = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!systemPrefsLoaded) return;
+    if (prevIconTheme.current !== undefined && prevIconTheme.current !== systemPrefs.iconTheme) {
+      resetThemeFileIcons();
+    }
+    prevIconTheme.current = systemPrefs.iconTheme;
+    if (!systemIconsActive) return;
+    let cancelled = false;
+    api
+      .resolveNamedIcons(SYSTEM_ICON_NAMES)
+      .then((urls) => {
+        if (!cancelled) setSystemIconUrls(urls);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [systemPrefsLoaded, systemIconsActive, systemPrefs.iconTheme]);
+
+  const systemIcons: SystemIcons = useMemo(
+    () => ({
+      enabled: systemIconsActive,
+      cascadeIcons: stylePref === "cascade",
+      urls: systemIconUrls,
+      specialFolders: { ...specialFoldersFromPlaces(places), ...specialFolders },
+    }),
+    [systemIconsActive, stylePref, systemIconUrls, places, specialFolders],
+  );
+
+  useEffect(() => {
+    api.getSpecialFolders().then(setSpecialFolders).catch(() => {});
+  }, []);
+
+  // Desktops that do not announce changes (COSMIC, XFCE): re-read the
+  // appearance when the window regains focus.
+  useEffect(() => {
+    const onFocus = () => {
+      api
+        .getSystemPreferences()
+        .then((prefs) => setSystemPrefs(prefs))
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  useEffect(() => {
     const unlisten = listen<SystemPreferences>("system-appearance-changed", (ev) => {
       setSystemPrefs(ev.payload);
     });
@@ -1888,6 +1954,7 @@ export default function App() {
 
   return (
     <I18nProvider lang={resolvedLang}>
+      <SystemIconsProvider value={systemIcons}>
     <div className="app">
       <TabBar
         tabs={tabs}
@@ -1948,6 +2015,8 @@ export default function App() {
         glassSupported={glassSupported}
         glassEnabled={glassEnabled}
         onToggleGlass={() => setGlassPref(!glassEnabled)}
+        systemIcons={systemIconsPref}
+        onToggleSystemIcons={() => setSystemIconsPref((v) => !v)}
         onLangPref={setLangPref}
         onCheckUpdates={() => void handleManualUpdateCheck()}
       />
@@ -2228,6 +2297,7 @@ export default function App() {
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>
+      </SystemIconsProvider>
     </I18nProvider>
   );
 }

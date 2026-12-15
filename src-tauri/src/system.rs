@@ -111,6 +111,40 @@ fn xdg_dir(dirs_map: &HashMap<String, String>, key: &str, name: &str, fallback: 
         .unwrap_or_else(|| home_dir().join(fallback).to_string_lossy().to_string())
 }
 
+/// XDG user folders (localized paths from user-dirs.dirs) → freedesktop icon
+/// names, so special folders get their themed icons in every view.
+#[tauri::command]
+pub async fn get_special_folders() -> Result<HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = home_dir();
+        let map = parse_user_dirs(&home);
+        let mut out = HashMap::new();
+        out.insert(home.to_string_lossy().to_string(), "user-home".to_string());
+        for (key, fallback, icon) in [
+            ("XDG_DESKTOP_DIR", "Desktop", "user-desktop"),
+            ("XDG_DOCUMENTS_DIR", "Documents", "folder-documents"),
+            ("XDG_DOWNLOAD_DIR", "Downloads", "folder-download"),
+            ("XDG_MUSIC_DIR", "Music", "folder-music"),
+            ("XDG_PICTURES_DIR", "Pictures", "folder-pictures"),
+            ("XDG_VIDEOS_DIR", "Videos", "folder-videos"),
+            ("XDG_TEMPLATES_DIR", "Templates", "folder-templates"),
+            ("XDG_PUBLICSHARE_DIR", "Public", "folder-publicshare"),
+        ] {
+            let path = map
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| home.join(fallback).to_string_lossy().to_string());
+            // A disabled XDG dir points at $HOME itself: keep the home icon.
+            if Path::new(&path) != home.as_path() {
+                out.insert(path, icon.to_string());
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn get_sidebar_places() -> Result<Vec<SidebarPlace>, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -879,7 +913,7 @@ pub async fn get_system_clipboard(app: tauri::AppHandle) -> Result<SystemClipboa
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -905,6 +939,16 @@ fn base64_encode(input: &[u8]) -> String {
 
 #[cfg(target_os = "linux")]
 static MIME_ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+
+/// Forgets resolved file-type icons, e.g. after the icon theme changed.
+#[cfg(target_os = "linux")]
+pub(crate) fn clear_mime_icon_cache() {
+    if let Some(cache) = MIME_ICON_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.clear();
+        }
+    }
+}
 
 #[tauri::command]
 pub async fn resolve_mime_icons(
@@ -1535,7 +1579,7 @@ fn load_css_with_imports(path: &Path) -> Option<(String, PathBuf)> {
 }
 
 #[cfg(target_os = "linux")]
-fn read_gsetting(schema: &str, key: &str) -> Option<String> {
+pub(crate) fn read_gsetting(schema: &str, key: &str) -> Option<String> {
     let out = host_command("gsettings")
         .args(["get", schema, key])
         .output()
@@ -1933,6 +1977,15 @@ fn parse_desktop_name(raw: &str) -> Option<&'static str> {
         if p == "cosmic" {
             return Some("cosmic");
         }
+        if p == "x-cinnamon" || p == "cinnamon" {
+            return Some("cinnamon");
+        }
+        if p == "xfce" {
+            return Some("xfce");
+        }
+        if p == "mate" {
+            return Some("mate");
+        }
         if p == "gnome" || p.contains("gnome") || p == "unity" || p == "pantheon" || p == "budgie" {
             return Some("gnome");
         }
@@ -1940,7 +1993,7 @@ fn parse_desktop_name(raw: &str) -> Option<&'static str> {
     None
 }
 
-/// "gnome", "kde", "cosmic" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
+/// "gnome", "kde", "cosmic", "xfce", "cinnamon", "mate" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
 /// sandboxes and AppImages alike.
 pub(crate) fn detect_desktop() -> &'static str {
     for var in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"] {
@@ -2170,14 +2223,20 @@ fn collect_system_preferences() -> SystemPreferences {
         desktop: detect_desktop().to_string(),
         accent_color: detect_system_accent_color(),
         ui_font: detect_ui_font(),
+        icon_theme: crate::icons::detect_icon_theme(),
     }
 }
 
 #[tauri::command]
-pub async fn get_system_preferences() -> Result<SystemPreferences, String> {
-    tauri::async_runtime::spawn_blocking(collect_system_preferences)
+pub async fn get_system_preferences(app: tauri::AppHandle) -> Result<SystemPreferences, String> {
+    let prefs = tauri::async_runtime::spawn_blocking(collect_system_preferences)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    crate::icons::apply_icon_theme(&app, prefs.icon_theme.clone());
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    Ok(prefs)
 }
 
 /// Watches the settings portal and emits `system-appearance-changed` with fresh
@@ -2207,13 +2266,19 @@ pub fn spawn_appearance_watcher(app: tauri::AppHandle) {
         let mut last: Option<SystemPreferences> = None;
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
-            if !(line.contains("SettingChanged") && line.contains("org.freedesktop.appearance")) {
+            // Color scheme / accent, and icon theme changes announced through
+            // the portal (GNOME and Plasma publish their interface settings).
+            let relevant = line.contains("SettingChanged")
+                && (line.contains("org.freedesktop.appearance") || line.contains("icon-theme")
+                    || line.contains("IconTheme") || line.contains("org.kde.kdeglobals.Icons"));
+            if !relevant {
                 continue;
             }
             // Desktops fire several signals per change; let them settle.
             std::thread::sleep(std::time::Duration::from_millis(150));
             let prefs = collect_system_preferences();
             if last.as_ref() != Some(&prefs) {
+                crate::icons::apply_icon_theme(&app, prefs.icon_theme.clone());
                 let _ = app.emit("system-appearance-changed", &prefs);
                 last = Some(prefs);
             }
@@ -3494,7 +3559,10 @@ mod tests {
         assert_eq!(parse_desktop_name("ubuntu:GNOME"), Some("gnome"));
         assert_eq!(parse_desktop_name("plasmawayland"), Some("kde"));
         assert_eq!(parse_desktop_name("COSMIC"), Some("cosmic"));
-        assert_eq!(parse_desktop_name("XFCE"), None);
+        assert_eq!(parse_desktop_name("X-Cinnamon"), Some("cinnamon"));
+        assert_eq!(parse_desktop_name("XFCE"), Some("xfce"));
+        assert_eq!(parse_desktop_name("MATE"), Some("mate"));
+        assert_eq!(parse_desktop_name("LXQt"), None);
     }
 
     #[test]

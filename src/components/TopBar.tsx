@@ -85,6 +85,8 @@ interface Props {
   glassSupported: boolean;
   glassEnabled: boolean;
   onToggleGlass: () => void;
+  systemIcons: boolean;
+  onToggleSystemIcons: () => void;
   onLangPref: (pref: LanguagePreference) => void;
   onCheckUpdates: () => void;
 }
@@ -513,6 +515,12 @@ export function TopBar(p: Props) {
                   ))}
                 </select>
               </div>
+              {p.stylePref !== "cascade" && (
+                <button className="pop-radio" onClick={p.onToggleSystemIcons}>
+                  <span className="pop-dot">{p.systemIcons ? <Check size={12} /> : null}</span>
+                  <span>{t("systemIcons")}</span>
+                </button>
+              )}
               {p.glassSupported && (
                 <button className="pop-radio" onClick={p.onToggleGlass}>
                   <span className="pop-dot">{p.glassEnabled ? <Check size={12} /> : null}</span>

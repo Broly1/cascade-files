@@ -1297,6 +1297,8 @@ html[data-maximized="true"] .app {
   align-items: center;
   gap: 10px;
 }
+/* Icons from the user's icon theme (SVG or PNG data URLs). */
+.sys-icon { display: block; flex-shrink: 0; object-fit: contain; pointer-events: none; }
 .zoom-slider {
   width: 96px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer;
 }

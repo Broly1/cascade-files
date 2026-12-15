@@ -19,6 +19,7 @@ import {
 import { useEffect, useState } from "react";
 import { api, getAssetUrl } from "../api/tauri";
 import type { FileEntry } from "../types/files";
+import { SystemIcon, placeIconName, systemIconUrl, useSystemIcons } from "../utils/systemIcons";
 import { useThemeFileIcon } from "../utils/iconCache";
 
 const MAX_DIRECT_THUMB_BYTES = 512 * 1024;
@@ -86,6 +87,25 @@ export function PlaceIcon({ name, size = 16 }: { name: string; size?: number }) 
   return <Icon size={size} strokeWidth={1.8} />;
 }
 
+/** Sidebar place icon: the icon theme's, else Cascade's line icon. */
+export function ThemedPlaceIcon({
+  placeId,
+  icon,
+  size = 16,
+}: {
+  placeId: string;
+  icon: string;
+  size?: number;
+}) {
+  return (
+    <SystemIcon
+      name={placeIconName(placeId)}
+      size={size}
+      fallback={<PlaceIcon name={icon} size={size} />}
+    />
+  );
+}
+
 export function FileIcon({
   entry,
   size = 18,
@@ -147,9 +167,30 @@ export function FileIcon({
       ? getAssetUrl(cachedThumbPath)
       : null;
   const showThumb = !!thumbSrc;
-  const themeUrl = useThemeFileIcon(entry.name, entry.category !== "folder" && !showThumb);
+  const sysIcons = useSystemIcons();
+  const themeUrl = useThemeFileIcon(
+    entry.name,
+    entry.category !== "folder" && !showThumb && !sysIcons.cascadeIcons,
+  );
 
   if (entry.category === "folder") {
+    // The user's icon theme, unless the folder has a Cascade color.
+    const themedFolder = folderColor
+      ? null
+      : systemIconUrl(sysIcons, sysIcons.specialFolders[entry.path] ?? "folder") ??
+        systemIconUrl(sysIcons, "folder");
+    if (themedFolder) {
+      return (
+        <img
+          className="sys-icon"
+          src={themedFolder}
+          width={size}
+          height={size}
+          draggable={false}
+          alt=""
+        />
+      );
+    }
     return (
       <Folder
         size={size}

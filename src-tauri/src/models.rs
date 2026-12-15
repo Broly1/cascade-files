@@ -155,6 +155,8 @@ pub struct SystemPreferences {
     pub accent_color: Option<String>,
     /// The desktop's interface font family, when known.
     pub ui_font: Option<String>,
+    /// The desktop's icon theme, when known and installed.
+    pub icon_theme: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -113,6 +113,7 @@ Most Linux file managers force you to jump back and forth between folders, wait 
 - 🎨 **Blends Into Your Desktop:**
   - Follows your desktop by default: **GNOME (Adwaita)** or **Plasma (Breeze)** look, light/dark mode, and system accent color, updated live when you change them.
   - Or pick a style yourself — Cascade's own look, GNOME, or Plasma — under **Appearance → Style**. Works in the `.deb`, AppImage, and Flatpak builds.
+  - Uses your **icon theme** (Breeze, Papirus, Cosmic, Mint-Y…) for files, folders, places and drives on KDE, GNOME, COSMIC, XFCE, Cinnamon and MATE; the Cascade style keeps its own icons.
 
 ---
 
