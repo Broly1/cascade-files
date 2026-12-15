@@ -4,6 +4,7 @@ import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
 import { useI18n } from "../i18n";
 import type { ColumnData, FileEntry, SelectModifiers, SortState, TagDef } from "../types/files";
 import { sortEntries } from "../utils/format";
+import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
 
 interface Props {
@@ -245,10 +246,15 @@ export function MillerColumns({
   };
 
   const q = search.trim().toLowerCase();
-  const rowIconSize = [16, 18, 22, 26][iconScale] ?? 18;
+  const rowIconSize = zoomMetrics(iconScale).rowIcon;
 
   return (
-    <div className="columns" data-icon-scale={iconScale} ref={scroller}>
+    <div
+      className="columns"
+      data-icon-scale={iconScale}
+      style={zoomStyle(iconScale) as React.CSSProperties}
+      ref={scroller}
+    >
       {columns.map((col, i) => {
         const filtered =
           i === activeIndex && q

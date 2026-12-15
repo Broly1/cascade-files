@@ -177,6 +177,7 @@ npm run tauri build -- --bundles deb,appimage
 | `Ctrl+Shift+C` | Copiar caminho do item ou pasta atual |
 | `Ctrl+F` | Focar na busca (pasta atual ou computador inteiro) |
 | `Ctrl+H` | Mostrar / ocultar arquivos ocultos |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Aumentar / diminuir / redefinir o tamanho dos ícones (também `Ctrl+Shift+=`, `Ctrl`+roda do mouse ou o controle na barra de status) |
 | `Ctrl+Shift+N` | Criar nova pasta |
 | `F2` / `Del` | Renomear / Mover para a Lixeira |
 | `Alt+←` / `Alt+→` | Voltar / Avançar no histórico |

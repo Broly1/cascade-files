@@ -1,6 +1,7 @@
 import { ArrowUpCircle, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { formatBytes } from "../utils/format";
+import { ZOOM_MAX, ZOOM_MIN, zoomMetrics } from "../utils/zoom";
 import type { ClipboardState, FileEntry, SpaceInfo, UpdateInfo } from "../types/files";
 
 interface Props {
@@ -9,6 +10,8 @@ interface Props {
   clipboard: ClipboardState;
   space: SpaceInfo | null;
   availableUpdate?: UpdateInfo | null;
+  zoom: number;
+  onZoom: (level: number) => void;
   onOpenUpdate?: () => void;
   onDismissUpdate?: () => void;
 }
@@ -19,6 +22,8 @@ export function StatusBar({
   clipboard,
   space,
   availableUpdate,
+  zoom,
+  onZoom,
   onOpenUpdate,
   onDismissUpdate,
 }: Props) {
@@ -66,6 +71,17 @@ export function StatusBar({
           </div>
         )}
         <span>{space ? t("freeSpace", { size: formatBytes(space.availBytes, lang) }) : ""}</span>
+        <input
+          type="range"
+          className="zoom-slider"
+          min={ZOOM_MIN}
+          max={ZOOM_MAX}
+          step={1}
+          value={zoom}
+          onChange={(e) => onZoom(Number(e.target.value))}
+          aria-label={t("iconSize")}
+          title={`${t("iconSize")}: ${zoomMetrics(zoom).percent}% (Ctrl + / Ctrl −)`}
+        />
       </div>
     </footer>
   );

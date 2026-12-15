@@ -12,6 +12,7 @@ import type {
   TagDef,
 } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
+import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
 
 interface Props {
@@ -120,9 +121,10 @@ export function TraditionalView(p: Props) {
     );
   };
 
-  const listIconSize = [16, 18, 22, 26][p.iconScale] ?? 18;
-  const gridImgSize = [52, 68, 88, 112][p.iconScale] ?? 68;
-  const gridFileSize = [38, 48, 60, 74][p.iconScale] ?? 48;
+  const zoom = zoomMetrics(p.iconScale);
+  const listIconSize = zoom.rowIcon;
+  const gridImgSize = zoom.gridImage;
+  const gridFileSize = zoom.gridFileIcon;
 
   return (
     <div
@@ -132,6 +134,7 @@ export function TraditionalView(p: Props) {
         (marqueeRect ? " marquee-active" : "")
       }
       data-icon-scale={p.iconScale}
+      style={zoomStyle(p.iconScale) as React.CSSProperties}
       ref={root}
       onPointerDown={handlePointerDown}
       onClickCapture={handleClickCapture}

@@ -177,6 +177,7 @@ npm run tauri build -- --bundles deb,appimage
 | `Ctrl+Shift+C` | Copy selected item or folder path to clipboard |
 | `Ctrl+F` | Focus search bar (current folder or full disk) |
 | `Ctrl+H` | Toggle hidden files |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom icons in / out / reset (also `Ctrl+Shift+=`, `Ctrl`+mouse wheel, or the status bar slider) |
 | `Ctrl+Shift+N` | Create new folder |
 | `F2` / `Del` | Rename / Move to Trash |
 | `Alt+←` / `Alt+→` | Navigate Back / Forward |

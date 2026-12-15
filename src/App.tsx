@@ -49,6 +49,7 @@ import type {
   ViewMode,
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
+import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
 import "./App.css";
 
 const isVirtual = (p: string) => p.startsWith("cascade://");
@@ -141,10 +142,7 @@ export default function App() {
   const [cleanerResult, setCleanerResult] = useState<CleanerResult | null>(null);
   const [pathEditTrigger, setPathEditTrigger] = useState(0);
   const [sort, setSort] = useState<SortState>({ key: "name", asc: true });
-  const [iconScale, setIconScale] = useState<number>(() => {
-    const n = Number(localStorage.getItem("cascade-icon-scale"));
-    return Number.isFinite(n) && n >= 0 && n <= 3 ? n : 1;
-  });
+  const [iconScale, setIconScale] = useState<number>(readStoredZoom);
   const [fontSize, setFontSize] = useState<number>(() => {
     const n = Number(localStorage.getItem("cascade-font-size"));
     return Number.isFinite(n) && n >= 11 && n <= 18 ? n : 13;
@@ -1334,8 +1332,25 @@ export default function App() {
   }, [viewMode]);
 
   useEffect(() => {
-    localStorage.setItem("cascade-icon-scale", String(iconScale));
+    localStorage.setItem("cascade-zoom", String(iconScale));
   }, [iconScale]);
+
+  // Ctrl+wheel zooms icons (touchpad pinch arrives the same way). Small
+  // deltas are accumulated so a touchpad does not jump several levels.
+  useEffect(() => {
+    let acc = 0;
+    const onWheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      acc += ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY;
+      if (Math.abs(acc) < 50) return;
+      const step = acc < 0 ? 1 : -1;
+      acc = 0;
+      setIconScale((z) => clampZoom(z + step));
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+  }, []);
 
   useEffect(() => {
     document.documentElement.style.setProperty("--ui-font-size", `${fontSize}px`);
@@ -1692,20 +1707,19 @@ export default function App() {
         });
         return;
       }
-      if (ctrl && (ev.key === "=" || ev.key === "+")) {
-        ev.preventDefault();
-        setFontSize((f) => Math.min(18, f + 1));
-        return;
-      }
-      if (ctrl && ev.key === "-") {
-        ev.preventDefault();
-        setFontSize((f) => Math.max(11, f - 1));
-        return;
-      }
-      if (ctrl && ev.key === "0") {
-        ev.preventDefault();
-        setFontSize(13);
-        return;
+      // Icon zoom, as in Dolphin: Ctrl + / Ctrl - with or without Shift
+      // (Ctrl+Shift+= types "+"), by key or physical key for any layout.
+      if (ctrl && !ev.altKey) {
+        const zoomIn =
+          ev.key === "+" || ev.key === "=" || ev.code === "Equal" || ev.code === "NumpadAdd";
+        const zoomOut =
+          ev.key === "-" || ev.key === "_" || ev.code === "Minus" || ev.code === "NumpadSubtract";
+        const zoomReset = !ev.shiftKey && (ev.key === "0" || ev.code === "Numpad0");
+        if (zoomIn || zoomOut || zoomReset) {
+          ev.preventDefault();
+          setIconScale((z) => (zoomReset ? ZOOM_DEFAULT : clampZoom(z + (zoomIn ? 1 : -1))));
+          return;
+        }
       }
       if (ctrl && (ev.key === "1" || ev.key === "2" || ev.key === "3" || ev.key === "4")) {
         ev.preventDefault();
@@ -2090,6 +2104,8 @@ export default function App() {
         clipboard={clipboard}
         space={space}
         availableUpdate={availableUpdate}
+        zoom={iconScale}
+        onZoom={setIconScale}
         onOpenUpdate={() => availableUpdate && openUpdateUrl(availableUpdate.releaseUrl)}
         onDismissUpdate={() => {
           if (availableUpdate) {

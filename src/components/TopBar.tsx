@@ -35,6 +35,7 @@ import type {
   StylePreference,
   ViewMode,
 } from "../types/files";
+import { ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN, clampZoom, zoomMetrics } from "../utils/zoom";
 import { buildBreadcrumbs } from "../utils/format";
 
 interface Props {
@@ -87,7 +88,6 @@ interface Props {
 
 export function TopBar(p: Props) {
   const { t, tagLabel } = useI18n();
-  const iconLabels = [t("iconSmall"), t("iconNormal"), t("iconLarge"), t("iconExtra")];
   const sortOptions: [string, SortState][] = [
     [t("sortAZ"), { key: "name", asc: true }],
     [t("sortZA"), { key: "name", asc: false }],
@@ -412,22 +412,22 @@ export function TopBar(p: Props) {
                 <span>{t("iconSize")}</span>
                 <div className="pop-stepper">
                   <button
-                    disabled={p.iconScale <= 0}
-                    onClick={() => p.onIconScale(Math.max(0, p.iconScale - 1))}
+                    disabled={p.iconScale <= ZOOM_MIN}
+                    onClick={() => p.onIconScale(clampZoom(p.iconScale - 1))}
                     title={t("decreaseIcons")}
                   >
                     <Minus size={13} />
                   </button>
                   <button
                     className="pop-val"
-                    onClick={() => p.onIconScale(1)}
+                    onClick={() => p.onIconScale(ZOOM_DEFAULT)}
                     title={t("resetDefaultSize")}
                   >
-                    {iconLabels[p.iconScale] ?? t("iconNormal")}
+                    {zoomMetrics(p.iconScale).percent}%
                   </button>
                   <button
-                    disabled={p.iconScale >= 3}
-                    onClick={() => p.onIconScale(Math.min(3, p.iconScale + 1))}
+                    disabled={p.iconScale >= ZOOM_MAX}
+                    onClick={() => p.onIconScale(clampZoom(p.iconScale + 1))}
                     title={t("increaseIcons")}
                   >
                     <Plus size={13} />
