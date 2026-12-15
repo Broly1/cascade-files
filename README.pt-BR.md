@@ -111,8 +111,8 @@ A maioria dos gerenciadores de arquivos no Linux obriga você a ficar indo e vol
   - Cópia e movimentação em blocos em segundo plano com progresso, velocidade e botão **Cancelar** que limpa parciais.
   - Abas reordenáveis, barra de caminho editável/copiável (`Ctrl+L` / `Ctrl+Shift+C`), arrastar e soltar e clipboard nativo GTK3/GNOME.
 - 🎨 **Integra-se ao seu Desktop:**
-  - Por padrão segue o seu desktop: visual **GNOME (Adwaita)** ou **Plasma (Breeze)**, modo claro/escuro e cor de destaque do sistema, atualizados ao vivo quando você os altera.
-  - Ou escolha um estilo — o visual próprio do Cascade, GNOME ou Plasma — em **Aparência → Estilo**. Funciona nas versões `.deb`, AppImage e Flatpak.
+  - **Seguir o desktop** (o padrão) usa o que você definiu no seu desktop, padrão ou personalizado: as cores do seu tema (esquema de cores do Plasma, tema do COSMIC ou tema GTK de `~/.local/share/themes`, `~/.themes` e das pastas do sistema), modo claro/escuro, cor de destaque e fonte da interface, atualizados ao vivo quando você os altera.
+  - Ou escolha **Cascade** em **Aparência → Estilo** para o visual próprio do Cascade. Funciona nas versões `.deb`, AppImage e Flatpak.
   - Usa o seu **tema de ícones** (Breeze, Papirus, Cosmic, Mint-Y…) para arquivos, pastas, locais e discos no KDE, GNOME, COSMIC, XFCE, Cinnamon e MATE; o estilo Cascade mantém seus próprios ícones.
 
 ---

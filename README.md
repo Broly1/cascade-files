@@ -111,8 +111,8 @@ Most Linux file managers force you to jump back and forth between folders, wait 
   - Chunked async copy/move with live progress card, speed indicator, and **Cancel** button that cleans up partial files.
   - Reorderable tabs, editable/copyable path bar (`Ctrl+L` / `Ctrl+Shift+C`), cross-pane drag-and-drop, and full GTK3/GNOME clipboard sync.
 - 🎨 **Blends Into Your Desktop:**
-  - Follows your desktop by default: **GNOME (Adwaita)** or **Plasma (Breeze)** look, light/dark mode, and system accent color, updated live when you change them.
-  - Or pick a style yourself — Cascade's own look, GNOME, or Plasma — under **Appearance → Style**. Works in the `.deb`, AppImage, and Flatpak builds.
+  - **Match desktop** (the default) uses what you set on your desktop, default or custom: your theme's colors (Plasma color scheme, COSMIC theme, or GTK theme from `~/.local/share/themes`, `~/.themes` and the system folders), light/dark mode, accent color, and interface font, updated live when you change them.
+  - Or pick **Cascade** under **Appearance → Style** for Cascade's own look. Works in the `.deb`, AppImage, and Flatpak builds.
   - Uses your **icon theme** (Breeze, Papirus, Cosmic, Mint-Y…) for files, folders, places and drives on KDE, GNOME, COSMIC, XFCE, Cinnamon and MATE; the Cascade style keeps its own icons.
 
 ---

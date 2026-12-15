@@ -1986,6 +1986,9 @@ fn parse_desktop_name(raw: &str) -> Option<&'static str> {
         if p == "mate" {
             return Some("mate");
         }
+        if p == "lxqt" {
+            return Some("lxqt");
+        }
         if p == "gnome" || p.contains("gnome") || p == "unity" || p == "pantheon" || p == "budgie" {
             return Some("gnome");
         }
@@ -1993,7 +1996,7 @@ fn parse_desktop_name(raw: &str) -> Option<&'static str> {
     None
 }
 
-/// "gnome", "kde", "cosmic", "xfce", "cinnamon", "mate" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
+/// "gnome", "kde", "cosmic", "xfce", "cinnamon", "mate", "lxqt" or "other". `XDG_CURRENT_DESKTOP` is passed into Flatpak
 /// sandboxes and AppImages alike.
 pub(crate) fn detect_desktop() -> &'static str {
     for var in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"] {
@@ -2009,9 +2012,12 @@ pub(crate) fn detect_desktop() -> &'static str {
     "other"
 }
 
-fn detect_system_color_scheme() -> String {
+/// The desktop's light/dark setting. `theme_dark` (whether the user's theme
+/// itself is dark, from its colors) decides on desktops without such a setting.
+fn detect_system_color_scheme_with(theme_dark: Option<bool>) -> String {
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = theme_dark;
         "unknown".into()
     }
     #[cfg(target_os = "linux")]
@@ -2022,7 +2028,8 @@ fn detect_system_color_scheme() -> String {
         {
             return scheme.into();
         }
-        if let Some(val) = read_gsetting("org.gnome.desktop.interface", "color-scheme") {
+        let gnome_scheme = read_gsetting("org.gnome.desktop.interface", "color-scheme");
+        if let Some(val) = &gnome_scheme {
             let low = val.to_ascii_lowercase();
             if low.contains("dark") {
                 return "dark".into();
@@ -2036,6 +2043,16 @@ fn detect_system_color_scheme() -> String {
                 return scheme.into();
             }
         }
+        if let Some(dark) = theme_dark {
+            return if dark { "dark" } else { "light" }.into();
+        }
+        // GNOME's "default" is its light look (Settings → Appearance → Default).
+        // Elsewhere the key is just GNOME's untouched default and says nothing.
+        if detect_desktop() == "gnome"
+            && gnome_scheme.as_deref().is_some_and(|v| v.contains("default"))
+        {
+            return "light".into();
+        }
         if let Some(gtk_theme) = read_gsetting("org.gnome.desktop.interface", "gtk-theme") {
             if gtk_theme.to_ascii_lowercase().contains("dark") {
                 return "dark".into();
@@ -2043,6 +2060,10 @@ fn detect_system_color_scheme() -> String {
         }
         "unknown".into()
     }
+}
+
+fn detect_system_color_scheme() -> String {
+    detect_system_color_scheme_with(None)
 }
 
 fn detect_system_locale() -> Option<String> {
@@ -2214,16 +2235,20 @@ pub fn get_window_controls_theme() -> WindowControlsTheme {
     detect_window_controls_theme()
 }
 
-fn collect_system_preferences() -> SystemPreferences {
+pub(crate) fn collect_system_preferences() -> SystemPreferences {
+    let desktop = detect_desktop();
+    let palettes = crate::palette::detect_palettes(desktop);
     SystemPreferences {
-        color_scheme: detect_system_color_scheme(),
+        color_scheme: detect_system_color_scheme_with(palettes.primary_dark),
         locale: detect_system_locale(),
         is_flatpak: is_flatpak(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
-        desktop: detect_desktop().to_string(),
+        desktop: desktop.to_string(),
         accent_color: detect_system_accent_color(),
         ui_font: detect_ui_font(),
         icon_theme: crate::icons::detect_icon_theme(),
+        palette_light: palettes.light,
+        palette_dark: palettes.dark,
     }
 }
 
@@ -2239,53 +2264,219 @@ pub async fn get_system_preferences(app: tauri::AppHandle) -> Result<SystemPrefe
     Ok(prefs)
 }
 
-/// Watches the settings portal and emits `system-appearance-changed` with fresh
-/// preferences whenever the desktop's color scheme, accent or contrast changes.
-/// Silently does nothing when `gdbus` or the portal is unavailable.
+/// Follows the desktop's theme, icon theme, colors and light/dark mode live,
+/// listening to the same signals the desktop's own file manager reacts to, and
+/// emits `system-appearance-changed` with fresh preferences when they change:
+///
+/// - settings portal `SettingChanged` (GNOME, Plasma, COSMIC, any portal desktop);
+/// - XSETTINGS, through GTK's own settings object (XFCE's xfsettingsd, Cinnamon's
+///   and MATE's settings daemons, GNOME on X11);
+/// - xfconf `PropertyChanged` on the `xsettings` channel (XFCE);
+/// - dconf `Notify` under the interface keys (GNOME, Cinnamon, MATE);
+/// - KDE `KGlobalSettings.notifyChange` (Plasma);
+/// - the settings files themselves: LXQt's lxqt.conf, COSMIC's theme files,
+///   kdeglobals and the user's GTK settings.ini / gtk.css.
+///
+/// Signals are collapsed (desktops send several per change) and the
+/// preferences are re-read on a worker thread.
 #[cfg(target_os = "linux")]
 pub fn spawn_appearance_watcher(app: tauri::AppHandle) {
-    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
     use tauri::Emitter;
+    let (tx, rx) = mpsc::channel::<&'static str>();
+    let worker_app = app.clone();
     std::thread::spawn(move || {
-        let Ok(mut child) = gdbus_command()
-            .args([
-                "monitor",
-                "--session",
-                "--dest",
-                "org.freedesktop.portal.Desktop",
-                "--object-path",
-                "/org/freedesktop/portal/desktop",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
-            return;
-        };
-        let Some(stdout) = child.stdout.take() else { return };
         let mut last: Option<SystemPreferences> = None;
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            // Color scheme / accent, and icon theme changes announced through
-            // the portal (GNOME and Plasma publish their interface settings).
-            let relevant = line.contains("SettingChanged")
-                && (line.contains("org.freedesktop.appearance") || line.contains("icon-theme")
-                    || line.contains("IconTheme") || line.contains("org.kde.kdeglobals.Icons"));
-            if !relevant {
-                continue;
-            }
-            // Desktops fire several signals per change; let them settle.
-            std::thread::sleep(std::time::Duration::from_millis(150));
+        while rx.recv().is_ok() {
+            // Let a burst of signals (theme + icons + colors) settle into one refresh.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            while rx.try_recv().is_ok() {}
             let prefs = collect_system_preferences();
             if last.as_ref() != Some(&prefs) {
-                crate::icons::apply_icon_theme(&app, prefs.icon_theme.clone());
-                let _ = app.emit("system-appearance-changed", &prefs);
+                crate::icons::apply_icon_theme(&worker_app, prefs.icon_theme.clone());
+                let _ = worker_app.emit("system-appearance-changed", &prefs);
                 last = Some(prefs);
             }
         }
-        let _ = child.kill();
-        let _ = child.wait();
     });
+    let _ = app.run_on_main_thread(move || appearance_watch::start(tx));
+}
+
+#[cfg(target_os = "linux")]
+mod appearance_watch {
+    use gtk::gio::{self, prelude::*};
+    use gtk::prelude::*;
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::sync::mpsc::Sender;
+
+    thread_local! {
+        /// Monitors stop when dropped; they live as long as the app.
+        static KEEP: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
+        /// D-Bus subscriptions end when dropped; they live as long as the app.
+        static SUBS: RefCell<Vec<gio::SignalSubscription>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// File names whose change means the appearance may have changed.
+    const WATCHED_FILES: &[&str] = &["lxqt.conf", "kdeglobals", "settings.ini", "gtk.css", "colors.css"];
+
+    /// dconf paths of the interface settings GNOME, Cinnamon and MATE use.
+    const DCONF_PREFIXES: &[&str] = &[
+        "/org/gnome/desktop/interface/",
+        "/org/cinnamon/desktop/interface/",
+        "/org/cinnamon/theme/",
+        "/org/mate/desktop/interface/",
+    ];
+
+    pub(super) fn start(tx: Sender<&'static str>) {
+        if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            subscribe_dbus(&bus, &tx);
+        }
+        if let Some(settings) = gtk::Settings::default() {
+            let t = tx.clone();
+            settings.connect_gtk_theme_name_notify(move |_| {
+                let _ = t.send("xsettings");
+            });
+            let t = tx.clone();
+            settings.connect_gtk_icon_theme_name_notify(move |_| {
+                let _ = t.send("xsettings");
+            });
+            let t = tx.clone();
+            settings.connect_gtk_application_prefer_dark_theme_notify(move |_| {
+                let _ = t.send("xsettings");
+            });
+        }
+        for dir in watched_dirs() {
+            watch_dir(dir, &tx);
+        }
+    }
+
+    /// Subscribes to one D-Bus signal; the subscription lives as long as the app.
+    fn on_signal(
+        bus: &gio::DBusConnection,
+        interface: &str,
+        member: &str,
+        path: Option<&str>,
+        arg0: Option<&str>,
+        f: impl Fn(&gtk::glib::Variant) + 'static,
+    ) {
+        let sub = bus.subscribe_to_signal(None, Some(interface), Some(member), path, arg0, gio::DBusSignalFlags::NONE, move |sig| {
+            f(sig.parameters)
+        });
+        SUBS.with(|s| s.borrow_mut().push(sub));
+    }
+
+    fn subscribe_dbus(bus: &gio::DBusConnection, tx: &Sender<&'static str>) {
+        // Settings portal (GNOME, Plasma, COSMIC and others).
+        let t = tx.clone();
+        on_signal(bus, "org.freedesktop.portal.Settings", "SettingChanged", Some("/org/freedesktop/portal/desktop"), None, move |params| {
+            let ns = params.try_child_value(0).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
+            let key = params.try_child_value(1).and_then(|v| v.str().map(str::to_owned)).unwrap_or_default();
+            if portal_setting_matters(&ns, &key) {
+                let _ = t.send("portal");
+            }
+        });
+        // XFCE: xfconf announces every change of the xsettings channel.
+        let t = tx.clone();
+        on_signal(bus, "org.xfce.Xfconf", "PropertyChanged", None, Some("xsettings"), move |_| {
+            let _ = t.send("xfconf");
+        });
+        // GNOME, Cinnamon, MATE: dconf writes.
+        let t = tx.clone();
+        on_signal(bus, "ca.desrt.dconf.Writer", "Notify", None, None, move |params| {
+            if dconf_change_matters(params) {
+                let _ = t.send("dconf");
+            }
+        });
+        // Plasma: colors, icons and style changes.
+        let t = tx.clone();
+        on_signal(bus, "org.kde.KGlobalSettings", "notifyChange", None, None, move |_| {
+            let _ = t.send("kde");
+        });
+    }
+
+    pub(super) fn portal_setting_matters(namespace: &str, key: &str) -> bool {
+        namespace == "org.freedesktop.appearance"
+            || key.contains("icon-theme")
+            || key.contains("gtk-theme")
+            || key == "IconTheme"
+            || namespace.starts_with("org.kde.kdeglobals.Colors")
+            || namespace == "org.kde.kdeglobals.Icons"
+            || namespace == "org.kde.kdeglobals.General"
+    }
+
+    /// dconf `Notify(prefix, changed_keys, tag)`: true when any changed key is
+    /// under an interface path.
+    fn dconf_change_matters(params: &gtk::glib::Variant) -> bool {
+        let Some(prefix) = params.try_child_value(0).and_then(|v| v.str().map(str::to_owned)) else {
+            return false;
+        };
+        let keys: Vec<String> = params
+            .try_child_value(1)
+            .and_then(|v| v.get::<Vec<String>>())
+            .unwrap_or_default();
+        let paths: Vec<String> = if keys.is_empty() {
+            vec![prefix.clone()]
+        } else {
+            keys.iter().map(|k| format!("{prefix}{k}")).collect()
+        };
+        paths.iter().any(|p| dconf_path_matters(p))
+    }
+
+    pub(super) fn dconf_path_matters(path: &str) -> bool {
+        DCONF_PREFIXES.iter().any(|pre| path.starts_with(pre) || pre.starts_with(path))
+    }
+
+    fn watched_dirs() -> Vec<PathBuf> {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| crate::system::home_dir().join(".config"));
+        let mut dirs = vec![
+            config.clone(), // kdeglobals
+            config.join("lxqt"),
+            config.join("gtk-3.0"),
+            config.join("gtk-4.0"),
+        ];
+        for comp in [
+            "com.system76.CosmicTheme.Mode",
+            "com.system76.CosmicTheme.Dark",
+            "com.system76.CosmicTheme.Light",
+            "com.system76.CosmicTk",
+        ] {
+            dirs.push(config.join("cosmic").join(comp).join("v1"));
+        }
+        dirs
+    }
+
+    fn watch_dir(dir: PathBuf, tx: &Sender<&'static str>) {
+        // Directories are watched (not files): settings tools replace files
+        // atomically, and a directory that does not exist yet is skipped.
+        if !dir.is_dir() {
+            return;
+        }
+        let is_cosmic = dir.components().any(|c| c.as_os_str() == "cosmic");
+        let Ok(monitor) = gio::File::for_path(&dir).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        else {
+            return;
+        };
+        let t = tx.clone();
+        monitor.connect_changed(move |_, file, other, event| {
+            use gio::FileMonitorEvent as E;
+            if !matches!(event, E::ChangesDoneHint | E::Created | E::Deleted | E::MovedIn | E::Renamed) {
+                return;
+            }
+            let named = |f: Option<&gio::File>| {
+                f.and_then(|f| f.basename())
+                    .and_then(|n| n.to_str().map(str::to_owned))
+                    .is_some_and(|n| is_cosmic || WATCHED_FILES.contains(&n.as_str()))
+            };
+            if named(Some(file)) || named(other) {
+                let _ = t.send("file");
+            }
+        });
+        KEEP.with(|k| k.borrow_mut().push(monitor));
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -3562,7 +3753,21 @@ mod tests {
         assert_eq!(parse_desktop_name("X-Cinnamon"), Some("cinnamon"));
         assert_eq!(parse_desktop_name("XFCE"), Some("xfce"));
         assert_eq!(parse_desktop_name("MATE"), Some("mate"));
-        assert_eq!(parse_desktop_name("LXQt"), None);
+        assert_eq!(parse_desktop_name("LXQt"), Some("lxqt"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appearance_signals_are_filtered() {
+        use super::appearance_watch::{dconf_path_matters, portal_setting_matters};
+        assert!(portal_setting_matters("org.freedesktop.appearance", "color-scheme"));
+        assert!(portal_setting_matters("org.gnome.desktop.interface", "icon-theme"));
+        assert!(portal_setting_matters("org.kde.kdeglobals.Colors:Window", "BackgroundNormal"));
+        assert!(!portal_setting_matters("org.gnome.desktop.interface", "clock-format"));
+        assert!(dconf_path_matters("/org/cinnamon/desktop/interface/gtk-theme"));
+        assert!(dconf_path_matters("/org/mate/desktop/interface/icon-theme"));
+        assert!(dconf_path_matters("/org/")); // a whole-tree reset
+        assert!(!dconf_path_matters("/org/gnome/desktop/background/picture-uri"));
     }
 
     #[test]

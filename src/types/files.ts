@@ -113,8 +113,10 @@ export interface TabState {
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 /** Visual style: Cascade's own look, GNOME (Adwaita), Plasma (Breeze), or match the running desktop. */
-export type StylePreference = "system" | "cascade" | "adwaita" | "breeze";
-export type ResolvedStyle = Exclude<StylePreference, "system">;
+/** "system" = Match desktop: the user's own desktop colors, icons and fonts. */
+export type StylePreference = "system" | "cascade";
+/** The look actually applied: Cascade's, or GNOME/Plasma shapes for Match desktop. */
+export type ResolvedStyle = "cascade" | "adwaita" | "breeze";
 export type ThemeMode = ResolvedTheme;
 export type LanguagePreference = "system" | "en" | "pt-BR" | "es" | "zh-CN" | "ru";
 export type ResolvedLanguage = "en" | "pt-BR" | "es" | "zh-CN" | "ru";
@@ -237,10 +239,32 @@ export interface SystemPreferences {
   locale: string | null;
   isFlatpak: boolean;
   appVersion: string;
-  desktop: "gnome" | "kde" | "cosmic" | "xfce" | "cinnamon" | "mate" | "other";
+  desktop: "gnome" | "kde" | "cosmic" | "xfce" | "cinnamon" | "mate" | "lxqt" | "other";
   accentColor: string | null;
   uiFont: string | null;
   iconTheme: string | null;
+  /** The user's own theme colors, light and dark (either may be missing). */
+  paletteLight: ThemePalette | null;
+  paletteDark: ThemePalette | null;
+}
+
+/** One set of the user's theme colors, each as CSS; null = the theme doesn't say. */
+export interface ThemePalette {
+  /** "kde", "cosmic" or "gtk:<theme name>". */
+  source: string;
+  windowBg: string | null;
+  windowFg: string | null;
+  viewBg: string | null;
+  viewFg: string | null;
+  viewAltBg: string | null;
+  sidebarBg: string | null;
+  headerBg: string | null;
+  cardBg: string | null;
+  buttonBg: string | null;
+  border: string | null;
+  dimFg: string | null;
+  accent: string | null;
+  accentFg: string | null;
 }
 
 export interface GlassStatus {

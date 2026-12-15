@@ -496,8 +496,6 @@ export function TopBar(p: Props) {
                   options={[
                     { value: "system", label: t("styleSystem") },
                     { value: "cascade", label: "Cascade" },
-                    { value: "adwaita", label: t("styleGnome") },
-                    { value: "breeze", label: t("stylePlasma") },
                   ]}
                 />
               </div>

@@ -82,9 +82,10 @@
   --scrollbar-hover: #8a8ea3;
 }
 
-/* ---- Desktop styles: GNOME (Adwaita) and Plasma (Breeze) -------------------
-   Applied via html[data-style]. --sys-accent is set from the desktop's accent
-   color (settings portal / kdeglobals / gsettings) when available. */
+/* ---- Match desktop: GNOME (Adwaita) and Plasma (Breeze) shapes --------------
+   Applied via html[data-style]. These colors are only the fallback: the user's
+   own theme colors (utils/themePalette.ts) are set inline over them, and
+   --sys-accent comes from the desktop's accent color when available. */
 [data-style="adwaita"] {
   --font: "Adwaita Sans", "Cantarell", "Inter Variable", "Inter", system-ui, sans-serif;
   --mono: "Adwaita Mono", "Source Code Pro", "Ubuntu Mono", ui-monospace, monospace;
@@ -621,6 +622,7 @@ html[data-maximized="true"] .app {
   color: var(--text);
 }
 .tab-ic { flex-shrink: 0; opacity: 0.75; }
+.tab-ic.sys-icon { opacity: 1; }
 .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .tab-close {
   display: grid; place-items: center; width: 18px; height: 18px; border: 0;

@@ -31,6 +31,26 @@ fn parse_kde_icon_theme(content: &str) -> Option<String> {
     None
 }
 
+/// `[General] icon_theme=` from LXQt's lxqt.conf.
+fn parse_lxqt_icon_theme(content: &str) -> Option<String> {
+    let mut section = String::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_ascii_lowercase();
+            continue;
+        }
+        if section == "general" {
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim() == "icon_theme" {
+                    return clean_theme_name(v);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `gtk-icon-theme-name=` from gtk-3.0/settings.ini.
 fn parse_gtk_settings_icon_theme(content: &str) -> Option<String> {
     content.lines().find_map(|line| {
@@ -51,7 +71,7 @@ fn parse_xfce_xsettings_icon_theme(xml: &str) -> Option<String> {
 }
 
 /// Trims quotes (gsettings / COSMIC RON strings) and rejects path tricks.
-fn clean_theme_name(raw: &str) -> Option<String> {
+pub(crate) fn clean_theme_name(raw: &str) -> Option<String> {
     let name = raw.trim().trim_matches(|c| c == '\'' || c == '"').trim();
     let ok = !name.is_empty()
         && name.len() <= 100
@@ -151,6 +171,16 @@ pub fn detect_icon_theme() -> Option<String> {
             ],
             "cinnamon" => vec![gsetting("org.cinnamon.desktop.interface"), gtk_ini()],
             "mate" => vec![gsetting("org.mate.interface"), gtk_ini()],
+            // LXQt: the user's lxqt.conf, then the distribution's default.
+            "lxqt" => vec![
+                read(home.join(".config/lxqt/lxqt.conf"))
+                    .as_deref()
+                    .and_then(parse_lxqt_icon_theme),
+                read(PathBuf::from("/usr/share/lxqt/lxqt.conf"))
+                    .as_deref()
+                    .and_then(parse_lxqt_icon_theme),
+                gtk_ini(),
+            ],
             _ => vec![gsetting("org.gnome.desktop.interface"), gtk_ini()],
         };
         candidates
@@ -199,18 +229,26 @@ mod gtk_side {
         });
     }
 
+    /// The icon theme Cascade's cached icons come from.
+    static LOADED_THEME: Mutex<Option<String>> = Mutex::new(None);
+
     /// Points GTK at the desktop's icon theme (main thread) and drops cached
-    /// icons when it changes.
+    /// icons when it changes. On X11 desktops GTK may already have switched by
+    /// itself (XSETTINGS), so the caches are compared with the theme they were
+    /// filled from, not with GTK's current setting.
     pub fn apply_icon_theme(app: &tauri::AppHandle, name: Option<String>) {
         let Some(name) = name else { return };
         let _ = app.run_on_main_thread(move || {
             ensure_search_paths();
             let Some(settings) = gtk::Settings::default() else { return };
-            let current = settings.gtk_icon_theme_name();
-            if current.as_deref() != Some(name.as_str()) {
+            if settings.gtk_icon_theme_name().as_deref() != Some(name.as_str()) {
                 settings.set_gtk_icon_theme_name(Some(&name));
+            }
+            let Ok(mut loaded) = LOADED_THEME.lock() else { return };
+            if loaded.as_deref() != Some(name.as_str()) {
                 crate::system::clear_mime_icon_cache();
                 clear_named_cache();
+                *loaded = Some(name);
             }
         });
     }

@@ -149,7 +149,7 @@ pub struct SystemPreferences {
     pub locale: Option<String>,
     pub is_flatpak: bool,
     pub app_version: String,
-    /// "gnome", "kde", "cosmic" or "other".
+    /// "gnome", "kde", "cosmic", "xfce", "cinnamon", "mate", "lxqt" or "other".
     pub desktop: String,
     /// The desktop's accent color as `#rrggbb`, when it exposes one.
     pub accent_color: Option<String>,
@@ -157,6 +157,9 @@ pub struct SystemPreferences {
     pub ui_font: Option<String>,
     /// The desktop's icon theme, when known and installed.
     pub icon_theme: Option<String>,
+    /// The user's own theme colors (light and dark), for "Match desktop".
+    pub palette_light: Option<crate::palette::ThemePalette>,
+    pub palette_dark: Option<crate::palette::ThemePalette>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

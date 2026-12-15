@@ -4,6 +4,7 @@ mod icons;
 mod glass;
 mod media_server;
 mod models;
+mod palette;
 mod psd_preview;
 mod system;
 

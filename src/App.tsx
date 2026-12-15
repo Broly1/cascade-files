@@ -52,6 +52,7 @@ import { parentOf, sortEntries } from "./utils/format";
 import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
 import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
+import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
 import "./App.css";
 
 const isVirtual = (p: string) => p.startsWith("cascade://");
@@ -76,7 +77,8 @@ function readStoredThemePref(): ThemePreference {
 
 function readStoredStylePref(): StylePreference {
   const v = localStorage.getItem("cascade-style-pref");
-  return v === "system" || v === "cascade" || v === "adwaita" || v === "breeze" ? v : "system";
+  // The former GNOME and Plasma choices are now part of Match desktop.
+  return v === "cascade" ? "cascade" : "system";
 }
 
 /** null = automatic (on for COSMIC, whose desktop style is frosted glass). */
@@ -133,6 +135,8 @@ export default function App() {
     accentColor: null,
     uiFont: null,
     iconTheme: null,
+    paletteLight: null,
+    paletteDark: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   const [mediaDark, setMediaDark] = useState<boolean>(() =>
@@ -216,14 +220,10 @@ export default function App() {
           : "light"
       : themePref;
 
+  // Match desktop: the user's own colors (below) on Plasma's shapes under KDE
+  // and on GNOME's everywhere else; the built-in colors fill what a theme lacks.
   const resolvedStyle: ResolvedStyle =
-    stylePref === "system"
-      ? systemPrefs.desktop === "gnome" || systemPrefs.desktop === "cosmic"
-        ? "adwaita"
-        : systemPrefs.desktop === "kde"
-          ? "breeze"
-          : "cascade"
-      : stylePref;
+    stylePref === "cascade" ? "cascade" : systemPrefs.desktop === "kde" ? "breeze" : "adwaita";
 
   const resolvedLang = useMemo(
     () => resolveLanguage(langPref, systemPrefs.locale),
@@ -1399,9 +1399,17 @@ export default function App() {
     root.dataset.style = resolvedStyle;
     localStorage.setItem("cascade-style-pref", stylePref);
     localStorage.setItem("cascade-style", resolvedStyle);
-    // Desktop styles follow the system accent; Cascade keeps its own palette.
-    if (resolvedStyle !== "cascade" && systemPrefs.accentColor) {
-      root.style.setProperty("--sys-accent", systemPrefs.accentColor);
+    // Match desktop follows the user's theme colors and accent; Cascade keeps its own.
+    const palette =
+      resolvedStyle === "cascade"
+        ? null
+        : resolvedTheme === "dark"
+          ? systemPrefs.paletteDark
+          : systemPrefs.paletteLight;
+    applyPaletteVars(root, paletteCssVars(palette));
+    const accent = systemPrefs.accentColor ?? palette?.accent ?? null;
+    if (resolvedStyle !== "cascade" && accent) {
+      root.style.setProperty("--sys-accent", accent);
     } else {
       root.style.removeProperty("--sys-accent");
     }
@@ -1412,7 +1420,15 @@ export default function App() {
     } else {
       root.style.removeProperty("--font");
     }
-  }, [resolvedStyle, stylePref, systemPrefs.accentColor, systemPrefs.uiFont]);
+  }, [
+    resolvedStyle,
+    resolvedTheme,
+    stylePref,
+    systemPrefs.accentColor,
+    systemPrefs.uiFont,
+    systemPrefs.paletteLight,
+    systemPrefs.paletteDark,
+  ]);
 
   const glassEnabled = glassPref ?? systemPrefs.desktop === "cosmic";
 
@@ -1449,8 +1465,7 @@ export default function App() {
     localStorage.setItem("cascade-system-icons", systemIconsPref ? "on" : "off");
   }, [systemIconsPref]);
 
-  // Picking the Cascade style explicitly means Cascade's own icons; every
-  // other style (including Match desktop on XFCE/Cinnamon) uses the theme's.
+  // The Cascade style means Cascade's own icons; Match desktop uses the theme's.
   const systemIconsActive = systemIconsPref && stylePref !== "cascade";
   // Icons from the user's icon theme. The backend points GTK at the desktop's
   // theme before answering, so file-type icons follow it too.
