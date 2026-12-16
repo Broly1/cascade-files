@@ -54,7 +54,7 @@ import "./App.css";
 
 const isVirtual = (p: string) => p.startsWith("cascade://");
 
-const FOLDER_PALETTE: { id: string; key: "colorDefault" | "colorBlue" | "colorGreen" | "colorOrange" | "colorRed" | "colorPurple" | "colorYellow" | "colorTeal"; color: string | null }[] = [
+const FOLDER_PALETTE: { id: string; key: "colorDefault" | "colorBlue" | "colorGreen" | "colorOrange" | "colorRed" | "colorPurple" | "colorYellow" | "colorTeal" | "colorWhite"; color: string | null }[] = [
   { id: "default", key: "colorDefault", color: null },
   { id: "blue", key: "colorBlue", color: "#007aff" },
   { id: "green", key: "colorGreen", color: "#34c759" },
@@ -63,6 +63,7 @@ const FOLDER_PALETTE: { id: string; key: "colorDefault" | "colorBlue" | "colorGr
   { id: "purple", key: "colorPurple", color: "#af52de" },
   { id: "yellow", key: "colorYellow", color: "#eab308" },
   { id: "teal", key: "colorTeal", color: "#14b8a6" },
+  { id: "white", key: "colorWhite", color: "#ffffff" },
 ];
 
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
