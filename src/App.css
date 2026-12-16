@@ -1202,3 +1202,18 @@ html[data-maximized="true"] .app {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border-radius: 4px;
 }
+
+/* diálogo de ícone de pasta */
+.icon-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.icon-style {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--bg-hover);
+  color: var(--text); font-size: 11.5px;
+}
+.icon-style.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.icon-preview { display: flex; justify-content: center; width: 192px; margin: 12px auto 0; border-radius: 8px; }
+.icon-preview.draggable { cursor: grab; touch-action: none; }
+.icon-preview.draggable:active { cursor: grabbing; }
+.icon-hint { margin-top: 6px; text-align: center; }
+.icon-zoom { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.icon-zoom input { flex: 1; accent-color: var(--accent); }

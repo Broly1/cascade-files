@@ -10,6 +10,7 @@ import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
 import { ContextMenu, Dialogs, type ContextMenuItem } from "./components/Overlays";
 import { FolderIconsContext } from "./components/FolderGlyph";
+import { FolderIconDialog } from "./components/FolderIconDialog";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { QuickLookModal } from "./components/QuickLookModal";
 import { Sidebar } from "./components/Sidebar";
@@ -633,14 +634,14 @@ export default function App() {
       try {
         const image = await api.chooseFolderIcon(t("chooseFolderIconTitle"), t("imageFilesFilter"));
         if (image) {
-          const icon: FolderIcon = { image, style: "inside", aspect: 1, x: 0.5, y: 0.5, zoom: 1 };
-          updateFolderIcons(paths, () => icon);
+          const icon: FolderIcon = { image, style: "shape", aspect: 1, x: 0.5, y: 0.5, zoom: 1 };
+          setDialog({ type: "folderIcon", paths, icon });
         }
       } catch (e) {
         notify(String(e));
       }
     },
-    [updateFolderIcons, notify, t],
+    [notify, t],
   );
 
   const syncMetadataOnMove = useCallback(
@@ -1335,6 +1336,14 @@ export default function App() {
       });
       const withIcon = dirPaths.filter((p) => folderIcons[p]);
       if (withIcon.length) {
+        const icon = folderIcons[withIcon[0]];
+        // Ajustar em lote só faz sentido quando todas usam a mesma imagem.
+        if (withIcon.every((p) => folderIcons[p].image === icon.image)) {
+          list.push({
+            label: t("adjustFolderIcon"),
+            run: () => setDialog({ type: "folderIcon", paths: withIcon, icon }),
+          });
+        }
         list.push({
           label: t("removeFolderIcon"),
           run: () => updateFolderIcons(withIcon, () => undefined),
@@ -2131,6 +2140,16 @@ export default function App() {
         />
       )}
       {menu && <ContextMenu state={menu} actions={menuActions()} onClose={() => setMenu(null)} />}
+      {dialog?.type === "folderIcon" && (
+        <FolderIconDialog
+          initial={dialog.icon}
+          onCancel={() => setDialog(null)}
+          onSave={(icon) => {
+            updateFolderIcons(dialog.paths, () => icon);
+            setDialog(null);
+          }}
+        />
+      )}
       <Dialogs
         dialog={dialog}
         onClose={() => setDialog(null)}

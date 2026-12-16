@@ -148,6 +148,7 @@ export type DialogState =
   | { type: "confirmPermanentDelete"; entries: FileEntry[] }
   | { type: "fileeConvert"; entries: FileEntry[] }
   | { type: "newTag" }
+  | { type: "folderIcon"; paths: string[]; icon: FolderIcon }
   | null;
 
 export type FolderIconStyle = "inside" | "shape" | "original";

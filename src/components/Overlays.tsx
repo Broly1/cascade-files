@@ -183,7 +183,8 @@ export function Dialogs({
     }
   }, [dialog]);
 
-  if (!dialog) return null;
+  // O diálogo de ícone de pasta tem componente próprio.
+  if (!dialog || dialog.type === "folderIcon") return null;
 
   const submit = () => {
     const v = value.trim();
