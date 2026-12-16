@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { api, getAssetUrl } from "../api/tauri";
 import type { FileEntry } from "../types/files";
 import { useThemeFileIcon } from "../utils/iconCache";
+import { FolderGlyph } from "./FolderGlyph";
 
 const MAX_DIRECT_THUMB_BYTES = 512 * 1024;
 const MAX_CACHED_THUMB_BYTES = 60 * 1024 * 1024;
@@ -150,15 +151,7 @@ export function FileIcon({
   const themeUrl = useThemeFileIcon(entry.name, entry.category !== "folder" && !showThumb);
 
   if (entry.category === "folder") {
-    return (
-      <Folder
-        size={size}
-        className={"ic-folder" + (folderColor ? " custom-color" : "")}
-        style={folderColor ? { color: folderColor } : undefined}
-        fill="currentColor"
-        strokeWidth={1.2}
-      />
-    );
+    return <FolderGlyph path={entry.path} size={size} color={folderColor} />;
   }
   if (thumbSrc) {
     return (

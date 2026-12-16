@@ -1,7 +1,6 @@
 import {
   ExternalLink,
   Files,
-  Folder,
   Maximize2,
   MoreHorizontal,
   Pin,
@@ -16,6 +15,7 @@ import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
+import { FolderGlyph } from "./FolderGlyph";
 import type { FilePreview, TagDef } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
 
@@ -318,13 +318,7 @@ export function PreviewPanel({
                   )}
                   {preview.entry.isDir && (
                     <div className="preview-folder">
-                      <Folder
-                        size={72}
-                        className={"ic-folder" + (folderColor ? " custom-color" : "")}
-                        style={folderColor ? { color: folderColor } : undefined}
-                        fill="currentColor"
-                        strokeWidth={1}
-                      />
+                      <FolderGlyph path={preview.entry.path} size={72} color={folderColor} strokeWidth={1} />
                       <span>{preview.childCount ?? 0} {preview.childCount === 1 ? t("itemOne") : t("itemMany")}</span>
                     </div>
                   )}

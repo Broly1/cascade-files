@@ -150,6 +150,19 @@ export type DialogState =
   | { type: "newTag" }
   | null;
 
+export type FolderIconStyle = "inside" | "shape" | "original";
+
+export interface FolderIcon {
+  image: string;
+  style: FolderIconStyle;
+  /** Largura / altura da imagem. */
+  aspect: number;
+  /** Parte visível no recorte: 0 a 1 em cada eixo, 0.5 é o centro. */
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export interface TagDef {
   id: string;
   name: string;

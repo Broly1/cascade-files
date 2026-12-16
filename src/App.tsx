@@ -9,6 +9,7 @@ import { CleanerView } from "./components/CleanerView";
 import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
 import { ContextMenu, Dialogs, type ContextMenuItem } from "./components/Overlays";
+import { FolderIconsContext } from "./components/FolderGlyph";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { QuickLookModal } from "./components/QuickLookModal";
 import { Sidebar } from "./components/Sidebar";
@@ -23,6 +24,7 @@ import type {
   ClipboardState,
   ColumnData,
   ContextMenuState,
+  FolderIcon,
   DialogState,
   DriveInfo,
   DriveStorageReport,
@@ -123,6 +125,7 @@ export default function App() {
   const [rotating, setRotating] = useState(false);
   const [tagsStore, setTagsStore] = useState<TagsStore>({ tags: [], assignments: {} });
   const [folderColors, setFolderColors] = useState<Record<string, string>>({});
+  const [folderIcons, setFolderIcons] = useState<Record<string, FolderIcon>>({});
   const [storageReports, setStorageReports] = useState<Record<string, DriveStorageReport>>({});
   const [storageLoading, setStorageLoading] = useState<Record<string, boolean>>({});
   const [cleanerItems, setCleanerItems] = useState<CleanerCategory[] | null>(null);
@@ -609,6 +612,37 @@ export default function App() {
     [notify],
   );
 
+  const updateFolderIcons = useCallback(
+    (paths: string[], update: (current?: FolderIcon) => FolderIcon | undefined) => {
+      setFolderIcons((prev) => {
+        const next = { ...prev };
+        for (const p of paths) {
+          const icon = update(next[p]);
+          if (icon) next[p] = icon;
+          else delete next[p];
+        }
+        api.saveFolderIcons(next).catch((e) => notify(String(e)));
+        return next;
+      });
+    },
+    [notify],
+  );
+
+  const chooseFolderIcon = useCallback(
+    async (paths: string[]) => {
+      try {
+        const image = await api.chooseFolderIcon(t("chooseFolderIconTitle"), t("imageFilesFilter"));
+        if (image) {
+          const icon: FolderIcon = { image, style: "inside", aspect: 1, x: 0.5, y: 0.5, zoom: 1 };
+          updateFolderIcons(paths, () => icon);
+        }
+      } catch (e) {
+        notify(String(e));
+      }
+    },
+    [updateFolderIcons, notify, t],
+  );
+
   const syncMetadataOnMove = useCallback(
     (oldPath: string, newPath: string) => {
       const prefix = oldPath.endsWith("/") ? oldPath : oldPath + "/";
@@ -643,6 +677,23 @@ export default function App() {
           }
         }
         if (changed) api.saveFolderColors(next).catch(() => {});
+        return changed ? next : prev;
+      });
+      setFolderIcons((prev) => {
+        let changed = false;
+        const next: Record<string, FolderIcon> = {};
+        for (const [p, image] of Object.entries(prev)) {
+          if (p === oldPath) {
+            next[newPath] = image;
+            changed = true;
+          } else if (p.startsWith(prefix)) {
+            next[newPath + p.slice(oldPath.length)] = image;
+            changed = true;
+          } else {
+            next[p] = image;
+          }
+        }
+        if (changed) api.saveFolderIcons(next).catch(() => {});
         return changed ? next : prev;
       });
     },
@@ -1278,6 +1329,17 @@ export default function App() {
           onClick: () => setFolderColor(dirPaths, sw.color),
         })),
       });
+      list.push({
+        label: t("changeFolderIcon"),
+        run: () => void chooseFolderIcon(dirPaths),
+      });
+      const withIcon = dirPaths.filter((p) => folderIcons[p]);
+      if (withIcon.length) {
+        list.push({
+          label: t("removeFolderIcon"),
+          run: () => updateFolderIcons(withIcon, () => undefined),
+        });
+      }
     }
     list.push(
       "sep",
@@ -1419,6 +1481,7 @@ export default function App() {
         setPinned(pins);
         api.getTagsStore().then(setTagsStore).catch(() => {});
         api.getFolderColors().then(setFolderColors).catch(() => {});
+        api.getFolderIcons().then(setFolderIcons).catch(() => {});
         const startDir = target?.dir ?? pl[0].path;
         await navigateTo(startDir);
         if (target?.select) {
@@ -1784,6 +1847,7 @@ export default function App() {
 
   return (
     <I18nProvider lang={resolvedLang}>
+    <FolderIconsContext.Provider value={folderIcons}>
     <div className="app">
       <TabBar
         tabs={tabs}
@@ -2117,6 +2181,7 @@ export default function App() {
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>
+    </FolderIconsContext.Provider>
     </I18nProvider>
   );
 }

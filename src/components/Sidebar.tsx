@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import type { DriveInfo, NetworkMount, SidebarPlace, TagDef } from "../types/files";
 import { formatBytes } from "../utils/format";
 import { PlaceIcon } from "./FileIcon";
+import { FolderGlyph } from "./FolderGlyph";
 
 const DEFAULT_TAG_IDS = new Set(["red", "orange", "yellow", "green", "blue", "purple", "gray"]);
 
@@ -148,7 +149,14 @@ export function Sidebar(p: Props) {
           return item(
             "pin" + path,
             path,
-            <Pin size={15} strokeWidth={1.8} style={fcol ? { color: fcol } : undefined} />,
+            <FolderGlyph
+              path={path}
+              size={15}
+              color={fcol}
+              fallback={
+                <Pin size={15} strokeWidth={1.8} style={fcol ? { color: fcol } : undefined} />
+              }
+            />,
             path.split("/").pop() || path,
             <button
               className="side-x"

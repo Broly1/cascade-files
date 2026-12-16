@@ -7,6 +7,7 @@ import type {
   DriveStorageReport,
   FileEntry,
   FilePreview,
+  FolderIcon,
   InitialTarget,
   NetworkMount,
   SidebarPlace,
@@ -75,6 +76,11 @@ export const api = {
   getFolderColors: () => invoke<Record<string, string>>("get_folder_colors"),
   saveFolderColors: (colors: Record<string, string>) =>
     invoke<void>("save_folder_colors", { colors }),
+  getFolderIcons: () => invoke<Record<string, FolderIcon>>("get_folder_icons"),
+  saveFolderIcons: (icons: Record<string, FolderIcon>) =>
+    invoke<void>("save_folder_icons", { icons }),
+  chooseFolderIcon: (title: string, filterName: string) =>
+    invoke<string | null>("choose_folder_icon", { title, filterName }),
   copyTextToClipboard: (text: string) => invoke<void>("copy_text_to_clipboard", { text }),
   analyzeDriveStorage: (mountPoint: string) =>
     invoke<DriveStorageReport>("analyze_drive_storage", { mountPoint }),
