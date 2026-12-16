@@ -1107,6 +1107,7 @@ export default function App() {
       try {
         const res = await api.runCleaner(ids);
         setCleanerResult(res);
+        if (res.cleanedIds.includes("folder_icons")) setFolderIcons({});
         if (res.errors.length) notify(res.errors[0]);
         else notify(t("cleanerDone"));
         setStorageReports({});

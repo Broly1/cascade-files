@@ -2,6 +2,7 @@ import {
   Check,
   Database,
   FileClock,
+  Folder,
   FolderArchive,
   Image as ImageIcon,
   Lock,
@@ -37,6 +38,8 @@ function CategoryIcon({ id }: { id: string }) {
       return <Package size={17} />;
     case "user_tmp":
       return <FileClock size={17} />;
+    case "folder_icons":
+      return <Folder size={17} />;
     case "apt_cache":
     case "pacman_cache":
     case "dnf_cache":

@@ -2543,6 +2543,17 @@ fn clear_dir_contents(dir: &Path, skip_names: &[&str]) -> (u64, Vec<String>) {
     (freed, errors)
 }
 
+/// Apaga as imagens copiadas e a lista que liga cada pasta à sua imagem.
+fn clear_folder_icons(icons_dir: &Path, index: &Path) -> (u64, Vec<String>) {
+    let (freed, mut errors) = clear_dir_contents(icons_dir, &[]);
+    if let Err(e) = fs::remove_file(index) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            errors.push(format!("{}: {}", index.display(), e));
+        }
+    }
+    (freed, errors)
+}
+
 fn current_uid() -> Option<u32> {
     Command::new("id")
         .arg("-u")
@@ -2756,6 +2767,20 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
         },
     ];
 
+    // Só aparece para quem usa ícones personalizados.
+    let (icons_b, icons_c) = dir_size_and_count(&folder_icons_dir());
+    if icons_c > 0 {
+        categories.push(CleanerCategory {
+            id: "folder_icons".into(),
+            name: "Ícones de Pastas".into(),
+            description: "Imagens dos ícones personalizados. Ao limpar, as pastas voltam ao ícone padrão".into(),
+            bytes: icons_b,
+            item_count: icons_c,
+            requires_root: false,
+            default_selected: false,
+        });
+    }
+
     if Path::new("/var/cache/apt/archives").is_dir() {
         let (apt_b, apt_c) = measure_apt_cache();
         categories.push(CleanerCategory {
@@ -2906,6 +2931,17 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
                         }
                     }
                     cleaned_ids.push(id.clone());
+                }
+                "folder_icons" => {
+                    let (b, errs) = clear_folder_icons(
+                        &folder_icons_dir(),
+                        &config_file("folder-icons.json"),
+                    );
+                    freed_bytes = freed_bytes.saturating_add(b);
+                    if errs.is_empty() {
+                        cleaned_ids.push(id.clone());
+                    }
+                    errors.extend(errs);
                 }
                 "apt_cache" => need_apt = true,
                 "pacman_cache" => need_pacman = true,
@@ -3257,6 +3293,24 @@ mod tests {
         assert!(d.join("keep_me/a.bin").exists());
         assert!(!d.join("drop_me").exists());
         assert!(!d.join("junk.tmp").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn clear_folder_icons_removes_images_and_index() {
+        let d = std::env::temp_dir().join(format!("cascade-icons-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let icons = d.join("folder-icons");
+        fs::create_dir_all(&icons).unwrap();
+        fs::write(icons.join("a.png"), vec![1u8; 64]).unwrap();
+        let index = d.join("folder-icons.json");
+        fs::write(&index, "{}").unwrap();
+
+        let (freed, errs) = clear_folder_icons(&icons, &index);
+        assert!(errs.is_empty());
+        assert_eq!(freed, 64);
+        assert!(!icons.join("a.png").exists());
+        assert!(!index.exists());
         let _ = fs::remove_dir_all(&d);
     }
 
