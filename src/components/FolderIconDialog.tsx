@@ -33,10 +33,13 @@ function pan(icon: FolderIcon, dx: number, dy: number): FolderIcon {
 
 export function FolderIconDialog({
   initial,
+  color,
   onCancel,
   onSave,
 }: {
   initial: FolderIcon;
+  /** Cor personalizada da pasta, se houver. */
+  color?: string;
   onCancel: () => void;
   onSave: (icon: FolderIcon) => void;
 }) {
@@ -71,7 +74,7 @@ export function FolderIconDialog({
               aria-pressed={icon.style === st.id}
               onClick={() => setIcon({ ...icon, style: st.id })}
             >
-              <FolderArt icon={{ ...icon, style: st.id }} size={44} />
+              <FolderArt icon={{ ...icon, style: st.id }} size={44} color={color} />
               <span>{t(st.key)}</span>
             </button>
           ))}
@@ -109,7 +112,7 @@ export function FolderIconDialog({
             setIcon((cur) => pan(cur, ...move));
           }}
         >
-          <FolderArt icon={icon} size={PREVIEW_SIZE} ghost />
+          <FolderArt icon={icon} size={PREVIEW_SIZE} color={color} ghost />
         </div>
         {isCrop && (
           <>

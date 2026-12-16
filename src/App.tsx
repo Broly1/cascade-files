@@ -2143,6 +2143,7 @@ export default function App() {
       {dialog?.type === "folderIcon" && (
         <FolderIconDialog
           initial={dialog.icon}
+          color={folderColors[dialog.paths[0]]}
           onCancel={() => setDialog(null)}
           onSave={(icon) => {
             updateFolderIcons(dialog.paths, () => icon);
