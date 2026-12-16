@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import type { FolderIcon, FolderIconStyle } from "../types/files";
-import { cropRect, FolderArt } from "./FolderGlyph";
+import { cropRect, fitZoom, FolderArt } from "./FolderGlyph";
 
 const PREVIEW_SIZE = 192;
 const MAX_ZOOM = 4;
@@ -19,15 +19,15 @@ const clamp = (v: number) => Math.min(1, Math.max(0, v));
 /** Desloca o recorte em unidades do viewBox. */
 function pan(icon: FolderIcon, dx: number, dy: number): FolderIcon {
   const rect = cropRect(icon);
-  // Folga = quanto a imagem sobra além do recorte (negativa ou zero).
+  // Folga negativa: a imagem passa do recorte. Positiva: sobra espaço em volta dela.
   const zero = cropRect({ ...icon, x: 0, y: 0 });
   const one = cropRect({ ...icon, x: 1, y: 1 });
   const slackX = one.x - zero.x;
   const slackY = one.y - zero.y;
   return {
     ...icon,
-    x: slackX < -0.001 ? clamp((rect.x + dx - zero.x) / slackX) : icon.x,
-    y: slackY < -0.001 ? clamp((rect.y + dy - zero.y) / slackY) : icon.y,
+    x: Math.abs(slackX) > 0.001 ? clamp((rect.x + dx - zero.x) / slackX) : icon.x,
+    y: Math.abs(slackY) > 0.001 ? clamp((rect.y + dy - zero.y) / slackY) : icon.y,
   };
 }
 
@@ -44,6 +44,7 @@ export function FolderIconDialog({
   const [icon, setIcon] = useState(initial);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const isCrop = icon.style === "shape";
+  const fit = fitZoom(icon);
 
   useEffect(() => {
     const img = new Image();
@@ -117,12 +118,19 @@ export function FolderIconDialog({
               <span>{t("iconZoom")}</span>
               <input
                 type="range"
-                min={1}
+                min={fit * 0.6}
                 max={MAX_ZOOM}
-                step={0.05}
+                step={0.01}
                 value={icon.zoom}
                 onChange={(e) => setIcon({ ...icon, zoom: Number(e.target.value) })}
               />
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => setIcon({ ...icon, zoom: fit, x: 0.5, y: 0.5 })}
+              >
+                {t("iconFit")}
+              </button>
             </label>
           </>
         )}

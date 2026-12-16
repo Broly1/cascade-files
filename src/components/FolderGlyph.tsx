@@ -7,18 +7,34 @@ import type { FolderIcon } from "../types/files";
 const FOLDER_PATH =
   "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z";
 
-/** Área que a imagem precisa cobrir no recorte, em unidades do viewBox. */
+/** Área que a imagem precisa cobrir no recorte (zoom 1), em unidades do viewBox. */
 const CROP = { x: 2, y: 3, w: 20, h: 17 };
+/** Corpo da pasta, abaixo da aba. */
+const BODY_HEIGHT = 14;
+/** Área onde a imagem inteira cabe sem ser cortada pelo contorno. */
+const FIT = { w: 18, h: 12 };
+
+function sizeAtZoomOne(aspect: number) {
+  const height = aspect > CROP.w / CROP.h ? CROP.h : CROP.w / aspect;
+  return { width: height * aspect, height };
+}
+
+/** Zoom em que a imagem inteira aparece dentro da pasta. */
+export function fitZoom(icon: FolderIcon) {
+  const base = sizeAtZoomOne(icon.aspect > 0 ? icon.aspect : 1);
+  return Math.min(FIT.w / base.width, FIT.h / base.height);
+}
 
 /** Posição e tamanho da imagem dentro do recorte. */
 export function cropRect(icon: FolderIcon) {
-  const aspect = icon.aspect > 0 ? icon.aspect : 1;
-  const wide = aspect > CROP.w / CROP.h;
-  const height = (wide ? CROP.h : CROP.w / aspect) * icon.zoom;
-  const width = height * aspect;
+  const base = sizeAtZoomOne(icon.aspect > 0 ? icon.aspect : 1);
+  const width = base.width * icon.zoom;
+  const height = base.height * icon.zoom;
+  // Imagem reduzida se apoia no corpo da pasta, para a aba não cortar o topo.
+  const top = CROP.y + Math.min(CROP.h - BODY_HEIGHT, Math.max(0, CROP.h - height));
   return {
     x: CROP.x + (CROP.w - width) * icon.x,
-    y: CROP.y + (CROP.h - height) * icon.y,
+    y: top + (CROP.y + CROP.h - top - height) * icon.y,
     width,
     height,
   };
@@ -73,6 +89,8 @@ export function FolderArt({
           <clipPath id={clipId}>
             <path d={FOLDER_PATH} />
           </clipPath>
+          {/* Fundo para o espaço que sobra quando a imagem é menor que a pasta. */}
+          <path d={FOLDER_PATH} fill="currentColor" />
           {ghost && <image href={src} {...rect} preserveAspectRatio="none" opacity="0.25" />}
           {/* O recorte fica no grupo: assim ele não se move junto com a imagem. */}
           <g clipPath={`url(#${clipId})`}>
