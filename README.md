@@ -105,8 +105,8 @@ Most Linux file managers force you to jump back and forth between folders, wait 
   - Interactive donut chart breaking down **Apps**, **Images**, **Documents**, **Videos**, **Audio**, and **System & Other**.
   - External SSDs and USB flash drives appear automatically below the main disk with quick **Open** and **Eject** actions.
 - 🧹 **Safe System Cleaner:**
-  - Passwordless user-space cleanup for Trash, media thumbnails, application/Flatpak caches, and `/tmp`.
   - Pick exactly which caches go, and confirm the list before anything is deleted. Deletion is permanent and includes the Trash if it is selected.
+  - Passwordless user-space cleanup for Trash, media thumbnails, application/Flatpak caches, and `/tmp`.
   - Optional admin tasks (APT, Pacman or DNF package cache and old `journalctl` logs) executed with a single `pkexec` confirmation.
 - ⚡ **Zero-Freeze Background Transfers & OS Integration:**
   - Chunked async copy/move with live progress card, speed indicator, and **Cancel** button that cleans up partial files.
@@ -189,8 +189,9 @@ npm run tauri build -- --bundles deb,appimage
 <a id="privacy"></a>
 ## 🔒 Privacy & Security
 
-- **100% Local & Offline:** Zero telemetry, zero analytics, zero external network requests.
-- **User-Controlled Permissions:** System-level cleanup (`apt-get clean` / `journalctl`) only runs when explicitly selected and authorized via `pkexec`.
+- **Local by Design:** Zero telemetry, zero analytics, and a single external request: the update check, which asks GitHub for the latest version once a day (the Flatpak version does not do it on its own).
+- **User-Controlled Permissions:** System-level cleanup (APT, Pacman or DNF package cache, and `journalctl` logs) only runs when explicitly selected and authorized via `pkexec`.
+- **Flatpak is not a sandbox here:** a file manager needs your files, so the Flatpak version has access to the whole system (`--filesystem=host`) and runs commands outside the sandbox (`org.freedesktop.Flatpak`). Treat it like an app installed from a `.deb`.
 - **Local Storage:** Preferences (tags, folder colors, pinned folders, window geometry) are persisted strictly in `~/.config/cascade-files/`.
 
 ---

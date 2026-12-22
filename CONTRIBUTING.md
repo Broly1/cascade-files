@@ -39,6 +39,9 @@ npm run tauri dev
 # Frontend TypeScript + Vite build check
 npm run build
 
+# Frontend tests (every tests/*.test.ts and *.test.tsx)
+npm test
+
 # Rust unit tests
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
@@ -52,13 +55,22 @@ cascade-files/
 ├── src/                        # React + TypeScript frontend
 │   ├── api/tauri.ts            # Typed Tauri IPC wrappers
 │   ├── components/             # MillerColumns, TraditionalView, GalleryView, PreviewPanel, StorageView, CleanerView, etc.
+│   ├── hooks/                  # State and actions of the Cleaner and the Trash
+│   ├── utils/                  # Helpers without UI: formatting, cleaner selection, error texts
 │   ├── types/files.ts          # Shared TypeScript interfaces
 │   ├── App.tsx                 # Tabs, navigation state, keyboard shortcuts, DnD, transfers
 │   └── App.css                 # Light & Dark themes and component styling
+├── tests/                      # Frontend tests
 ├── src-tauri/                  # Rust backend (Tauri v2)
 │   └── src/
 │       ├── fs_ops.rs           # Directory listing, chunked copy/move, thumbnails, PDF/video previews
-│       ├── system.rs           # Drives, storage analysis, cleaner, GTK3 clipboard, tags, Flatpak host bridge
+│       ├── system.rs           # Drives, storage analysis, GTK3 clipboard, tags, update check
+│       ├── host.rs             # Running commands on the host: Flatpak bridge, pkexec, AppImage environment
+│       ├── paths.rs            # Home, cache, data and config folders
+│       ├── preview_cache.rs    # Private folder for previews and thumbnails
+│       ├── user_error.rs       # Error codes translated by src/utils/userError.ts
+│       ├── cleaner/            # Cleaner: scan and cleanup of caches, Trash, /tmp and root tasks
+│       ├── safe_fs/            # Deletion that never follows links or crosses mounts (cleaner and Trash)
 │       ├── media_server.rs     # Localhost HTTP Range (206) server for smooth video/audio playback
 │       ├── psd_preview.rs      # PSD/PSB thumbnail & preview renderer
 │       └── models.rs           # Serde data models
@@ -70,8 +82,9 @@ cascade-files/
 ## 📝 Pull Request Guidelines
 
 1. Keep changes focused and well-scoped.
-2. Ensure `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml` pass with zero warnings.
+2. Ensure `npm run build`, `npm test` and `cargo test --manifest-path src-tauri/Cargo.toml` pass with zero warnings.
 3. Avoid blocking the GTK main thread—use `tauri::async_runtime::spawn_blocking` for filesystem or subprocess operations.
-4. Use clear [Conventional Commits](https://www.conventionalcommits.org/) messages (e.g., `feat:`, `fix:`, `docs:`, `refactor:`).
+4. Write code comments in Portuguese and Rust test names in English, like the existing code. New texts go in all five languages of `src/i18n/translations.ts`.
+5. Use clear [Conventional Commits](https://www.conventionalcommits.org/) messages (e.g., `feat:`, `fix:`, `docs:`, `refactor:`).
 
 Thank you for helping make Linux file management faster and cleaner!

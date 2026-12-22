@@ -26,9 +26,25 @@
 
 ### Security
 
+- Previews and thumbnails moved from a shared folder in `/tmp`, readable by other users, to `~/.cache/cascade-files/previews`, readable only by you. The old folder is removed.
 - The administrator password is requested only through the system's own `pkexec`, never one found in `PATH`.
+- The update button opens only this project's GitHub pages, and says so when a link is refused.
+- Copies never get wider permissions than the original, not even while they are being written.
+- The local media server limits the size of requests, the time to send them and the number of connections.
 
-### Trash and selection
+### Folders
 
+- A blank name is explained, and pressing Enter twice no longer reports an error for a folder that was created or opens what is behind the window.
+- Dialogs show why a name was refused, close by clicking outside, and cannot be closed halfway through a request.
+- Naming errors, the most common copy and move failures (missing item, no permission, read-only or full disk), ejecting, terminal, rotation and conversion errors are shown in your language.
 - `Delete`, cut, copy and drag only act on items you can see: a search no longer leaves hidden items selected.
+- Moving falls back to copy and delete only across disks, and keeps in the source whatever was not copied.
+- A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.
+- A Filee conversion can be cancelled.
 - Restore, delete and empty run one at a time, and the list is refreshed even when they fail.
+- A double click no longer confirms a deletion, and removing a tag asks first.
+
+### Accessibility
+
+- The sidebar can be used with the keyboard.
+- `Enter` and `Space` on a focused button only activate that button.

@@ -111,7 +111,8 @@ chmod +x ./Cascade_0.4.1_amd64.AppImage && ./Cascade_0.4.1_amd64.AppImage
 <a id="privacy"></a>
 ## 🔒 隐私与安全
 
-- **100% 本地离线：** 零遥测、零追踪、无任何外部网络请求。
+- **本地运行：** 零遥测、零追踪，仅有一种外部请求：每天向 GitHub 查询一次最新版本（Flatpak 版本不会自动查询）。
+- **此处的 Flatpak 不提供隔离：** 文件管理器需要访问您的文件，因此 Flatpak 版本可访问整个系统（`--filesystem=host`），并在沙盒之外运行命令（`org.freedesktop.Flatpak`）。请像对待通过 `.deb` 安装的应用一样对待它。
 - **本地存储：** 所有个人配置仅保存在 `~/.config/cascade-files/`。
 
 ---

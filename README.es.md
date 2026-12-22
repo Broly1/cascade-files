@@ -111,7 +111,8 @@ chmod +x ./Cascade_0.4.1_amd64.AppImage && ./Cascade_0.4.1_amd64.AppImage
 <a id="privacy"></a>
 ## 🔒 Privacidad y Seguridad
 
-- **100% Local y Offline:** cero telemetría, cero rastreo y cero peticiones externas.
+- **Todo local:** cero telemetría, cero rastreo y una única petición externa: la búsqueda de actualizaciones, que consulta a GitHub la última versión una vez al día (la versión Flatpak no lo hace por sí sola).
+- **Flatpak aquí no aísla:** un gestor de archivos necesita tus archivos, así que la versión Flatpak accede a todo el sistema (`--filesystem=host`) y ejecuta comandos fuera de la sandbox (`org.freedesktop.Flatpak`). Confía en ella como en una app instalada con `.deb`.
 - **Preferencias Locales:** toda la configuración se guarda únicamente en `~/.config/cascade-files/`.
 
 ---
