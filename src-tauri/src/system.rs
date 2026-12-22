@@ -13,10 +13,15 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 fn host_has_bin(program: &str) -> bool {
     host_command("sh")
@@ -576,39 +581,105 @@ pub fn has_filee() -> bool {
     find_filee_bin().is_some()
 }
 
+/// Pedido para desistir da conversão em andamento; há uma por vez na interface.
+static CANCEL_CONVERSION: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
-pub async fn convert_with_filee(paths: Vec<String>, format: String) -> Result<String, String> {
+pub fn cancel_conversion() {
+    CANCEL_CONVERSION.store(true, Ordering::SeqCst);
+}
+
+/// Como `Command::output`, mas atento ao pedido de cancelamento.
+fn output_unless_cancelled(mut command: Command, cancel: &AtomicBool) -> Result<Output, String> {
+    // Grupo próprio: cancelar alcança também os conversores que o programa abrir.
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| UserError::LaunchFailed)?;
+    // Lidas à parte: um cano cheio travaria o programa.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let group = -(child.id() as libc::pid_t);
+    // SAFETY: o número do grupo fica reservado enquanto houver alguém nele.
+    let signal_group = |signal| unsafe { libc::kill(group, signal) };
+    let mut asked_at: Option<Instant> = None;
+    let status = loop {
+        let exited = child.try_wait().map_err(|e| e.to_string())?;
+        if let Some(status) = exited
+            // Cancelando, o fim do programa não basta: o grupo inteiro tem de sair.
+            && (asked_at.is_none() || signal_group(0) != 0)
+        {
+            break status;
+        }
+        match asked_at {
+            // SIGTERM primeiro: o flatpak-spawn o repassa ao programa lá fora.
+            None if cancel.load(Ordering::SeqCst) => {
+                signal_group(libc::SIGTERM);
+                asked_at = Some(Instant::now());
+            }
+            Some(since) if since.elapsed() > Duration::from_secs(3) => {
+                signal_group(libc::SIGKILL);
+                if let Some(status) = exited {
+                    break status;
+                }
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Um neto ainda vivo seguraria os canos abertos: no cancelamento, não se espera.
+    if cancel.load(Ordering::SeqCst) {
+        return Err(UserError::ConversionCancelled.into());
+    }
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+pub async fn convert_with_filee(paths: Vec<String>, format: String) -> Result<(), String> {
     let fmt = format.trim().to_lowercase();
     if fmt.is_empty() || !fmt.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("Formato de destino inválido.".into());
+        return Err(UserError::BadFormat.into());
     }
     if paths.is_empty() {
-        return Err("Nenhum arquivo selecionado.".into());
+        return Err(UserError::NothingSelected.into());
     }
+    CANCEL_CONVERSION.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
-        let bin = find_filee_bin().ok_or("Filee CLI não encontrado.")?;
-        let bin_str = bin.to_string_lossy().to_string();
-        let out = host_command(&bin_str)
-            .arg("convert")
-            .args(&paths)
-            .args(["--to", &fmt])
-            .output()
-            .map_err(|e| format!("Falha ao executar Filee: {e}"))?;
+        let bin = find_filee_bin().ok_or(UserError::FileeMissing)?;
+        let mut command = host_command(&bin.to_string_lossy());
+        command.arg("convert").args(&paths).args(["--to", &fmt]);
+        let out = output_unless_cancelled(command, &CANCEL_CONVERSION)?;
         if out.status.success() {
-            Ok("Convertido com sucesso.".into())
-        } else {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            let msg = if err.is_empty() {
-                String::from_utf8_lossy(&out.stdout).trim().to_string()
-            } else {
-                err
-            };
-            Err(if msg.is_empty() {
-                "Filee retornou erro na conversão.".into()
-            } else {
-                msg
-            })
+            return Ok(());
         }
+        // O que o Filee disse passa como veio.
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let msg = if err.is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        } else {
+            err
+        };
+        Err(if msg.is_empty() {
+            UserError::FileeFailed.into()
+        } else {
+            msg
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3702,5 +3773,40 @@ mod tests {
         assert!(is_newer_version("0.2.0", "v0.2.1"));
         assert!(!is_newer_version("0.2.0", "0.2.0"));
         assert!(!is_newer_version("0.2.0", "0.1.9"));
+    }
+
+    #[test]
+    fn a_cancelled_conversion_also_stops_what_the_program_started() {
+        let d = TestDir::new("cancel-group");
+        let pid_file = d.join("pid");
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 30 & echo $! > \"$1\"; wait", "_"])
+            .arg(&pid_file);
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while fs::read_to_string(&pid_file).map_or(true, |t| !t.ends_with('\n')) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                cancel.store(true, Ordering::SeqCst);
+            });
+            assert!(output_unless_cancelled(command, &cancel).is_err());
+        });
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        assert!(!Path::new("/proc").join(pid.trim()).exists());
+    }
+
+    #[test]
+    fn a_cancelled_conversion_stops_the_program() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let started = Instant::now();
+        let result = output_unless_cancelled(command, &AtomicBool::new(true));
+        assert_eq!(
+            result.unwrap_err(),
+            String::from(UserError::ConversionCancelled)
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

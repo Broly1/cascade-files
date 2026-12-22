@@ -264,6 +264,7 @@ pub fn run() {
             system::get_pinned_paths,
             system::save_pinned_paths,
             system::has_filee,
+            system::cancel_conversion,
             system::convert_with_filee,
             system::get_initial_target,
             system::set_system_clipboard,

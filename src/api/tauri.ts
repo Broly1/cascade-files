@@ -39,6 +39,7 @@ export const api = {
     invoke<FileEntry>("rename_entry", { oldPath, newName }),
   copyEntries: (sources: string[], destDir: string) =>
     invoke<FileEntry[]>("copy_entries", { sources, destDir }),
+  cancelConversion: () => invoke<void>("cancel_conversion"),
   cancelTransfer: (id: string) => invoke<void>("cancel_transfer", { id }),
   sameFilesystem: (source: string, dest: string) =>
     invoke<boolean>("same_filesystem", { source, dest }),

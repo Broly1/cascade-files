@@ -1204,15 +1204,14 @@ export default function App() {
 
   const convertWithFilee = async (entries: FileEntry[], format: string) => {
     try {
-      const msg = await api.convertWithFilee(
+      await api.convertWithFilee(
         entries.map((e) => e.path),
         format,
       );
-      setDialog(null);
-      notify(msg);
-      await reloadColumns();
-    } catch (e) {
-      notify(String(e));
+      notify(t("converted"));
+    } finally {
+      // Uma conversão cancelada ou com erro pode ter deixado arquivos prontos.
+      void reloadColumns();
     }
   };
 
