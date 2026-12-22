@@ -52,6 +52,13 @@ fn command_for(program: &str, in_flatpak: bool) -> Command {
     c
 }
 
+/// Um programa que roda no nosso próprio ambiente (no Flatpak, dentro do
+/// sandbox). No AppImage, sem as bibliotecas embutidas: com elas, programas do
+/// sistema como o `ffmpeg` podem nem abrir.
+pub(crate) fn local_command(program: &str) -> Command {
+    command_for(program, false)
+}
+
 pub(crate) fn host_command(program: &str) -> Command {
     command_for(program, is_flatpak())
 }

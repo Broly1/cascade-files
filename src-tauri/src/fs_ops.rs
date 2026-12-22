@@ -1265,7 +1265,7 @@ fn render_video_poster_cached(path: &Path) -> Result<String, String> {
         return Ok(out_jpg.to_string_lossy().to_string());
     }
     let attempt = |seek: Option<&str>| -> bool {
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = crate::host::local_command("ffmpeg");
         cmd.args(["-y", "-v", "error"]);
         if let Some(s) = seek {
             cmd.args(["-ss", s]);
@@ -2376,7 +2376,7 @@ fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
         let ext = ext_of(p).unwrap_or_default();
         if ext == "webp" {
             let (tmp, file) = new_file_beside(p).map_err(|e| e.to_string())?;
-            let rotated = Command::new("ffmpeg")
+            let rotated = crate::host::local_command("ffmpeg")
                 .args(["-y", "-v", "error", "-i"])
                 .arg(p)
                 .args(["-vf", "transpose=2"])
@@ -2470,7 +2470,7 @@ fn render_image_thumb_cached(dir: &Path, path: &Path, max_dim: u32) -> Result<St
         let vf = format!(
             "scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease"
         );
-        let st = Command::new("ffmpeg")
+        let st = crate::host::local_command("ffmpeg")
             .args(["-y", "-v", "error", "-i"])
             .arg(path)
             .args(["-vf", &vf, "-frames:v", "1"])

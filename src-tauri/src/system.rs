@@ -1,5 +1,5 @@
 use crate::fs_ops::{RECENT_PATH, TRASH_PATH, entry_from_path, sort_entries};
-use crate::host::{host_command, is_flatpak, sanitize_appimage_env};
+use crate::host::{host_command, is_flatpak, local_command};
 use crate::models::{
     AppCandidate, DriveInfo, DriveStorageReport, FileEntry, FolderIcon, InitialTarget,
     NetworkMount, SidebarPlace, StorageCategory, SystemClipboardData, SystemPreferences, TagDef,
@@ -1878,11 +1878,7 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 /// the host binary does not load the AppImage's libraries.
 #[cfg(target_os = "linux")]
 fn gdbus_command() -> Command {
-    let mut c = Command::new("gdbus");
-    if std::env::var_os("APPIMAGE").is_some() {
-        sanitize_appimage_env(&mut c);
-    }
-    c
+    local_command("gdbus")
 }
 
 #[cfg(target_os = "linux")]
