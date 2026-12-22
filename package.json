@@ -1,7 +1,7 @@
 {
   "name": "cascade-files",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Finder-inspired Miller Columns desktop file manager for Linux built with Tauri v2, Rust, and React",
   "license": "MIT",
   "repository": {

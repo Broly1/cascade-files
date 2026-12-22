@@ -97,13 +97,13 @@ Descarga el paquete desde la página de [**Releases**](https://github.com/andrem
 
 ```bash
 # Debian / Ubuntu / Mint (.deb)
-sudo apt install ./Cascade_0.3.0_amd64.deb
+sudo apt install ./Cascade_0.4.0_amd64.deb
 
 # Flatpak Universal (.flatpak)
-flatpak install --user ./Cascade_0.3.0_x86_64.flatpak && flatpak run com.cascade.files
+flatpak install --user ./Cascade_0.4.0_x86_64.flatpak && flatpak run com.cascade.files
 
 # AppImage Portátil (.AppImage)
-chmod +x ./Cascade_0.3.0_amd64.AppImage && ./Cascade_0.3.0_amd64.AppImage
+chmod +x ./Cascade_0.4.0_amd64.AppImage && ./Cascade_0.4.0_amd64.AppImage
 ```
 
 ---

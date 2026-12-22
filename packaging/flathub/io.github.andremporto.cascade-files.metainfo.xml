@@ -60,6 +60,11 @@
     <binary>cascade-files</binary>
   </provides>
   <releases>
+    <release version="0.4.0" date="2026-12-22">
+      <description>
+        <p>Native Linux desktop integration (Match desktop themes, system icon themes, Wayland frosted glass blur on COSMIC/Plasma, and Dolphin-style icon zoom), custom image icons for folders with crop/downscale support, New file context menu action, and clean white canvas for light-mode file views and transparent image previews.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-14">
       <description>
         <p>Sanitize AppImage environment for host apps and expand Linux terminal support, add multi-distro System Cleaner support (APT, Pacman, DNF) with clean permission handling, and add mouse drag marquee multi-selection across List, Grid, and Columns views.</p>
