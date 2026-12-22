@@ -106,7 +106,7 @@ A maioria dos gerenciadores de arquivos no Linux obriga você a ficar indo e vol
   - Pendrives e HDs externos aparecem automaticamente abaixo do disco principal com botões rápidos **Abrir** e **Ejetar**.
 - 🧹 **Limpeza Segura do Sistema:**
   - Limpeza sem senha para Lixeira, miniaturas, caches de apps/Flatpak e `/tmp`.
-  - Opções extras de sistema (cache do APT e logs antigos do `journalctl`) executadas com confirmação única via `pkexec`.
+  - Opções extras de sistema (cache do APT, Pacman ou DNF e logs antigos do `journalctl`) executadas com confirmação única via `pkexec`.
 - ⚡ **Transferências sem Travamentos e Integração Nativa:**
   - Cópia e movimentação em blocos em segundo plano com progresso, velocidade e botão **Cancelar** que limpa parciais.
   - Abas reordenáveis, barra de caminho editável/copiável (`Ctrl+L` / `Ctrl+Shift+C`), arrastar e soltar e clipboard nativo GTK3/GNOME.

@@ -32,6 +32,11 @@ const thumbInFlight = new Map<string, Promise<string | null>>();
 const thumbQueue: Array<() => void> = [];
 let activeThumbs = 0;
 
+/** Esquece as miniaturas em memória: a Limpeza apagou as do disco. */
+export function clearThumbCache() {
+  thumbCache.clear();
+}
+
 function pumpThumbQueue() {
   while (activeThumbs < MAX_THUMB_CONCURRENCY && thumbQueue.length > 0) {
     const next = thumbQueue.shift();

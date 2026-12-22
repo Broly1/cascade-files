@@ -4,6 +4,7 @@ import type {
   LanguagePreference,
   ResolvedLanguage,
   TagDef,
+  CleanerCategoryId,
 } from "../types/files";
 import { TRANSLATIONS, type TranslationKey } from "./translations";
 
@@ -82,7 +83,7 @@ const STORAGE_CAT_KEY_BY_ID: Record<string, TranslationKey> = {
   other: "catOther",
 };
 
-const CLEANER_KEYS_BY_ID: Record<string, { name: TranslationKey; desc: TranslationKey }> = {
+const CLEANER_KEYS_BY_ID: Record<CleanerCategoryId, { name: TranslationKey; desc: TranslationKey }> = {
   trash: { name: "cleanerTrashName", desc: "cleanerTrashDesc" },
   thumbnails: { name: "cleanerThumbsName", desc: "cleanerThumbsDesc" },
   user_cache: { name: "cleanerUserCacheName", desc: "cleanerUserCacheDesc" },
@@ -102,11 +103,7 @@ export interface I18nApi {
   driveLabel: (drive: { mountPoint: string; name: string }) => string;
   tagLabel: (tag: TagDef) => string;
   storageCategoryLabel: (id: string, fallback: string) => string;
-  cleanerCategoryCopy: (
-    id: string,
-    fallbackName: string,
-    fallbackDesc: string,
-  ) => { name: string; description: string };
+  cleanerCategoryCopy: (id: CleanerCategoryId) => { name: string; description: string };
   formatFileKind: (entry: FileEntry) => string;
 }
 
@@ -143,9 +140,8 @@ export function createI18n(lang: ResolvedLanguage): I18nApi {
     return k ? t(k) : fallback;
   };
 
-  const cleanerCategoryCopy = (id: string, fallbackName: string, fallbackDesc: string) => {
+  const cleanerCategoryCopy = (id: CleanerCategoryId) => {
     const k = CLEANER_KEYS_BY_ID[id];
-    if (!k) return { name: fallbackName, description: fallbackDesc };
     return { name: t(k.name), description: t(k.desc) };
   };
 

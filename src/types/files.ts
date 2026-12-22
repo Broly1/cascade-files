@@ -155,6 +155,7 @@ export type DialogState =
   | { type: "fileeConvert"; entries: FileEntry[] }
   | { type: "newTag" }
   | { type: "folderIcon"; paths: string[]; icon: FolderIcon }
+  | { type: "confirmDeleteTag"; id: string; name: string }
   | null;
 
 export type FolderIconStyle = "inside" | "shape" | "original";
@@ -201,21 +202,90 @@ export interface DriveStorageReport {
   partial: boolean;
 }
 
+export type CleanerCategoryId =
+  | "trash"
+  | "thumbnails"
+  | "user_cache"
+  | "flatpak_cache"
+  | "user_tmp"
+  | "folder_icons"
+  | "apt_cache"
+  | "pacman_cache"
+  | "dnf_cache"
+  | "system_logs";
+
 export interface CleanerCategory {
-  id: string;
-  name: string;
-  description: string;
+  id: CleanerCategoryId;
+  /** Dividida em partes marcáveis, mesmo que nenhuma tenha sido listada. */
+  byParts: boolean;
+  /** Os bytes são o máximo que pode ser liberado. */
+  upperBound: boolean;
+  /** O que sai apagando a categoria inteira; pode passar da soma das partes. */
   bytes: number;
   itemCount: number;
   requiresRoot: boolean;
   defaultSelected: boolean;
+  /** As partes marcáveis ou, na Lixeira, os itens que serão apagados. */
+  parts: CleanerPart[];
+  errors: FsIssue[];
+}
+
+export type IssueKind =
+  | "auth"
+  | "elevation"
+  | "permission"
+  | "missing"
+  | "busy"
+  | "readOnly"
+  | "symlink"
+  | "noSelection"
+  | "unknownCategory"
+  | "needsRoot"
+  | "otherDevice"
+  | "linkedTrash"
+  | "ambiguousName"
+  | "notice"
+  | "other";
+
+/** O que impediu, ou só acompanhou, uma leitura ou exclusão. */
+export interface FsIssue {
+  kind: IssueKind;
+  path: string;
+  detail: string;
+  /** Ficou no lugar de propósito: é aviso, e não falha. */
+  protective: boolean;
+}
+
+export interface CleanerPart {
+  id: string;
+  name: string;
+  path: string;
+  bytes: number;
+  itemCount: number;
+  errors: FsIssue[];
+  locked: boolean;
 }
 
 export interface CleanerResult {
   freedBytes: number;
-  cleanedIds: string[];
-  errors: string[];
+  cleanedIds: CleanerCategoryId[];
+  /** Categorias em que uma parte saiu e outra não. */
+  partialIds: CleanerCategoryId[];
+  errors: FsIssue[];
+  /** O que não é falha: mensagens de comandos e itens protegidos. */
+  notices: FsIssue[];
+  /** O pedido de senha foi fechado e nada foi apagado. */
+  cancelled: boolean;
+  /** Sem a senha, por desistência ou por falha, a limpeza nem começou. */
+  stopped: boolean;
 }
+
+/** Erros dos comandos que a interface traduz; ver utils/userError.ts. */
+export type UserErrorCode =
+  | "notInTrash"
+  | "noRestoreInfo"
+  | "badRestoreInfo"
+  | "ambiguousName";
 
 export type WindowControlKind = "minimize" | "maximize" | "close";
 

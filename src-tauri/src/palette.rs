@@ -573,7 +573,7 @@ fn gtk_theme_name(desktop: &str) -> Option<String> {
             .and_then(clean_theme_name)
     };
     let xfconf = || {
-        let out = crate::system::host_command("xfconf-query")
+        let out = crate::host::host_command("xfconf-query")
             .args(["-c", "xsettings", "-p", "/Net/ThemeName"])
             .stderr(std::process::Stdio::null())
             .output()

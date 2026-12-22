@@ -1,6 +1,6 @@
 import type { FileEntry, ResolvedLanguage, SortState } from "../types/files";
 
-const INTL_LOCALE: Record<ResolvedLanguage, string> = {
+export const INTL_LOCALE: Record<ResolvedLanguage, string> = {
   en: "en-US",
   "pt-BR": "pt-BR",
   es: "es-ES",
@@ -13,7 +13,8 @@ export function formatBytes(bytes: number, lang: ResolvedLanguage = "en"): strin
   const units = ["KiB", "MiB", "GiB", "TiB"];
   let v = bytes / 1024;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  // A partir de 1023,95 o arredondamento já mostraria "1024,0".
+  while (v >= 1023.95 && i < units.length - 1) {
     v /= 1024;
     i++;
   }

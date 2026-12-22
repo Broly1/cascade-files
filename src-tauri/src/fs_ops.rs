@@ -1,5 +1,8 @@
-use crate::models::{DocBlock, FileEntry, FilePreview, SpaceInfo, TransferProgress};
+use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
+use crate::safe_fs::trash::Trash;
+use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -30,21 +33,6 @@ pub const TRASH_PATH: &str = "cascade://trash";
 
 pub fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
-}
-
-fn trash_files_dir() -> PathBuf {
-    trash_base().join("files")
-}
-
-fn trash_base() -> PathBuf {
-    std::env::var("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home_dir().join(".local/share"))
-        .join("Trash")
-}
-
-fn trash_info_dir() -> PathBuf {
-    trash_base().join("info")
 }
 
 fn ext_of(path: &Path) -> Option<String> {
@@ -246,7 +234,7 @@ fn list_directory_sync(path: String, show_hidden: bool) -> Result<Vec<FileEntry>
     match path.as_str() {
         RECENT_PATH => list_recent(),
         TRASH_PATH => {
-            let dir = trash_files_dir();
+            let dir = Trash::current().files();
             if dir.exists() {
                 read_dir_entries(&dir, true)
             } else {
@@ -807,7 +795,7 @@ pub async fn copy_entries(
 #[tauri::command]
 pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let status = crate::system::host_command("gio")
+        let status = crate::host::host_command("gio")
             .arg("trash")
             .arg("--")
             .args(&paths)
@@ -904,12 +892,6 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     move_path_with_progress(src, dst, &cancel, None)
 }
 
-fn in_trash(p: &Path) -> bool {
-    match (p.parent().and_then(|x| fs::canonicalize(x).ok()), fs::canonicalize(trash_files_dir()).ok()) {
-        (Some(a), Some(b)) => a == b && p.file_name().is_some(),
-        _ => false,
-    }
-}
 
 pub(crate) fn move_entries_sync(
     sources: Vec<String>,
@@ -1031,71 +1013,71 @@ pub async fn move_entries(
         .map_err(|e| e.to_string())?
 }
 
+/// O nome real de cada item, conferindo antes se todos estão na Lixeira.
+fn trash_names(trash: &Trash, paths: &[String]) -> Result<Vec<Result<OsString, FsIssue>>, String> {
+    let mut names = Vec::new();
+    for path in paths.iter().map(Path::new) {
+        match path.file_name() {
+            Some(name) if trash.contains(path) => names.push(trash.find(name)),
+            _ => return Err(UserError::NotInTrash.into()),
+        }
+    }
+    Ok(names)
+}
+
+/// Devolve um item à pasta de onde ele saiu.
+fn restore_item(trash: &Trash, name: &OsStr) -> Result<String, String> {
+    trash.restore(name, |file, info| {
+        let origin = parse_trashinfo_path(info, &home_dir()).ok_or(UserError::BadRestoreInfo)?;
+        let (Some(parent), Some(name)) = (origin.parent(), origin.file_name()) else {
+            return Err(UserError::BadRestoreInfo.into());
+        };
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let target = unique_dest_path(parent, &name.to_string_lossy());
+        move_path(file, &target)?;
+        Ok(target.to_string_lossy().to_string())
+    })
+}
+
 #[tauri::command]
 pub async fn restore_from_trash(paths: Vec<String>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut restored = Vec::new();
-        for s in paths {
-            let p = Path::new(&s);
-            if !in_trash(p) {
-                return Err("Item não está na Lixeira.".into());
-            }
-            let name = p.file_name().unwrap().to_string_lossy().to_string();
-            let info = trash_info_dir().join(format!("{name}.trashinfo"));
-            let content = fs::read_to_string(&info)
-                .map_err(|_| format!("Sem informações de origem para “{name}”."))?;
-            let orig =
-                parse_trashinfo_path(&content, &home_dir()).ok_or("Caminho de origem inválido.")?;
-            let parent = orig.parent().ok_or("Caminho de origem inválido.")?;
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            let fname = orig
-                .file_name()
-                .ok_or("Caminho de origem inválido.")?
-                .to_string_lossy()
-                .to_string();
-            let target = unique_dest_path(parent, &fname);
-            move_path(p, &target)?;
-            let _ = fs::remove_file(&info);
-            restored.push(target.to_string_lossy().to_string());
-        }
-        Ok(restored)
+        let trash = Trash::current();
+        trash_names(&trash, &paths)?
+            .into_iter()
+            .map(|name| restore_item(&trash, &name.map_err(|_| UserError::AmbiguousName)?))
+            .collect()
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub async fn delete_permanently(paths: Vec<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        for s in paths {
-            let p = Path::new(&s);
-            if !in_trash(p) {
-                return Err("Só é possível excluir permanentemente itens da Lixeira.".into());
-            }
-            let name = p.file_name().unwrap().to_string_lossy().to_string();
-            remove_any(p)?;
-            let _ = fs::remove_file(trash_info_dir().join(format!("{name}.trashinfo")));
+/// Exclui itens da Lixeira. As falhas vão em código, para a interface traduzir.
+fn delete_items(trash: &Trash, paths: &[String]) -> Result<Vec<FsIssue>, String> {
+    let mut names = Vec::new();
+    let mut issues = Vec::new();
+    for name in trash_names(trash, paths)? {
+        match name {
+            Ok(name) => names.push(name),
+            Err(issue) => issues.push(issue),
         }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    issues.extend(trash.delete(&names).issues);
+    Ok(issues)
 }
 
 #[tauri::command]
-pub async fn empty_trash() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        for dir in [trash_files_dir(), trash_info_dir()] {
-            if let Ok(rd) = fs::read_dir(&dir) {
-                for item in rd.flatten() {
-                    remove_any(&item.path())?;
-                }
-            }
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub async fn delete_permanently(paths: Vec<String>) -> Result<Vec<FsIssue>, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_items(&Trash::current(), &paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn empty_trash() -> Result<Vec<FsIssue>, String> {
+    tauri::async_runtime::spawn_blocking(|| Trash::current().empty().issues)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ---------------- PDF ----------------
@@ -1136,7 +1118,7 @@ pub(crate) fn prune_cache(dir: &Path, keep: usize) {
 }
 
 fn read_pdf_page_count(path: &Path) -> Option<u32> {
-    let out = crate::system::host_command("pdfinfo").arg(path).output().ok()?;
+    let out = crate::host::host_command("pdfinfo").arg(path).output().ok()?;
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .find_map(|l| l.strip_prefix("Pages:"))
@@ -1158,7 +1140,7 @@ fn render_pdf_page_cached(path: &Path, page: u32, max_dim: u32) -> Result<String
     if out_png.exists() {
         return Ok(out_png.to_string_lossy().to_string());
     }
-    let out = crate::system::host_command("pdftoppm")
+    let out = crate::host::host_command("pdftoppm")
         .args([
             "-png",
             "-singlefile",

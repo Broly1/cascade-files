@@ -1159,7 +1159,43 @@ img.gallery-media {
   width: 100%; margin-top: 12px; padding: 8px 10px; border-radius: 8px;
   background: color-mix(in srgb, #2FA86E 14%, transparent); color: var(--text); font-size: 12.5px;
 }
-.cleaner-err { color: var(--danger); font-size: 11.5px; margin-top: 4px; }
+.cleaner-result.attention { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.cleaner-notice, .modal-more {
+  padding: 0; background: transparent; border: 0; cursor: pointer;
+  font-size: 11.5px; color: var(--text-dim); text-decoration: underline;
+}
+.cleaner-notice { display: block; margin: 4px auto 0; }
+.cleaner-err, .cleaner-read-err {
+  color: var(--danger); font-size: 11.5px; padding: 0;
+  background: transparent; border: 0; text-decoration: underline; cursor: pointer;
+}
+.cleaner-err { margin-top: 4px; }
+.cleaner-read-err { display: block; margin: 0 0 2px 42px; }
+.cleaner-problem { font-size: 11px; color: var(--danger); }
+.cleaner-problem summary { cursor: pointer; margin-top: 4px; }
+.cleaner-problem code { overflow-wrap: anywhere; user-select: text; }
+.modal-dlg {
+  margin: auto; border: 1px solid var(--border); color: var(--text);
+  text-align: center; max-height: 80vh; overflow-y: auto;
+}
+.modal-dlg[role="dialog"] { text-align: left; }
+.modal-dlg::backdrop { background: var(--backdrop-dlg, rgba(0, 0, 0, 0.35)); }
+.modal-icon { color: var(--danger); margin-bottom: 6px; }
+.modal-dlg .dlg-actions .btn { white-space: nowrap; }
+.modal-toggle {
+  display: flex; flex-direction: column; align-items: center; margin: 8px auto 0; padding: 4px 10px;
+  background: transparent; border: 0; border-radius: 8px; font-size: 12px; color: var(--text-dim);
+}
+.modal-toggle:hover { background: var(--bg-hover); color: var(--text); }
+.modal-list {
+  max-height: 200px; overflow-y: auto; margin: 8px 0 0; padding: 8px 8px 8px 24px; text-align: left;
+  font-size: 11.5px; overflow-wrap: anywhere; user-select: text;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.modal-list li + li { margin-top: 4px; }
+.modal-names { color: var(--text-dim); }
+.modal-names summary { cursor: pointer; }
+.cleaner-view:focus { outline: none; }
 .cleaner-list { display: flex; flex-direction: column; gap: 18px; }
 .cleaner-group {
   background: var(--surface-float); border: 1px solid var(--border); border-radius: 14px;
@@ -1190,6 +1226,22 @@ img.gallery-media {
 }
 .cleaner-badge-done { color: #2FA86E; }
 .cleaner-empty { padding: 18px 8px; color: var(--text-dim); font-size: 13px; }
+
+.cleaner-details-btn {
+  display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 4px 36px; padding: 2px 6px;
+  background: transparent; border: 0; border-radius: 6px; font-size: 11.5px; color: var(--text-dim);
+}
+.cleaner-details-btn:hover { background: var(--bg-hover); color: var(--text); }
+.cleaner-parts {
+  margin: 0 0 8px 36px; padding-left: 6px; max-height: 280px; overflow-y: auto;
+  border-left: 2px solid var(--border);
+}
+.cleaner-part { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.cleaner-part:hover { background: var(--bg-hover); }
+.cleaner-part-name { font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+.cleaner-part-path {
+  font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* file transfer progress */
 .transfer-stack {

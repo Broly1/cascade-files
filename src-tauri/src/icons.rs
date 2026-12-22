@@ -112,7 +112,7 @@ fn icon_theme_installed(name: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn read_xfconf_icon_theme() -> Option<String> {
-    let out = crate::system::host_command("xfconf-query")
+    let out = crate::host::host_command("xfconf-query")
         .args(["-c", "xsettings", "-p", "/Net/IconThemeName"])
         .stderr(std::process::Stdio::null())
         .output()
@@ -211,7 +211,7 @@ mod gtk_side {
     /// host's themes so the user's icon theme is found there too.
     fn ensure_search_paths() {
         SEARCH_PATHS.call_once(|| {
-            if !crate::system::is_flatpak() {
+            if !crate::host::is_flatpak() {
                 return;
             }
             let Some(theme) = gtk::IconTheme::default() else { return };
