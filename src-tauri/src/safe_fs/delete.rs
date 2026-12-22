@@ -4,6 +4,7 @@ use super::errors::{io_issue, path_issue};
 use super::fsutil::{dir_refusal, freed_size, is_mounted, open_dir_nofollow, unlock_dir};
 use super::walk::{Visitor, walk};
 use crate::models::{FsIssue, IssueKind};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -43,17 +44,37 @@ pub(crate) enum ReadOnly {
     Unlock,
 }
 
-struct Deletion {
-    done: Deleted,
-    read_only: ReadOnly,
+/// Um arquivo como estava num dado momento: (dispositivo, inode, tamanho, mtime).
+pub(crate) type Stamp = (u64, u64, u64, i64, i64);
+
+pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
+    (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    )
 }
 
-impl Visitor for Deletion {
+struct Deletion<'a> {
+    done: Deleted,
+    read_only: ReadOnly,
+    /// Se presente, só saem os arquivos que continuam iguais a um destes.
+    only: Option<&'a HashSet<Stamp>>,
+}
+
+impl Visitor for Deletion<'_> {
     fn issues(&mut self) -> &mut Vec<FsIssue> {
         &mut self.done.issues
     }
 
     fn file(&mut self, path: &Path, shown: &Path, meta: &fs::Metadata) {
+        if self.only.is_some_and(|only| !only.contains(&stamp(meta))) {
+            let issue = path_issue(IssueKind::Busy, shown);
+            self.done.issues.push(issue);
+            return;
+        }
         match fs::remove_file(path) {
             Ok(()) => {
                 self.done.removed += 1;
@@ -122,6 +143,7 @@ pub(super) fn clear_open(
     let mut deletion = Deletion {
         done: Deleted::default(),
         read_only,
+        only: None,
     };
     walk(handle, shown, device, &mut deletion);
     deletion.done
@@ -137,11 +159,23 @@ pub(super) fn remove_shown_as(path: &Path, shown: &Path, read_only: ReadOnly) ->
     let deletion = Deletion {
         done: Deleted::default(),
         read_only,
+        only: None,
     };
     run(path, shown, deletion)
 }
 
-fn run(path: &Path, shown: &Path, mut deletion: Deletion) -> Deleted {
+/// Apaga o que já foi copiado. O que surgiu ou mudou depois fica, com as pastas
+/// que o contêm, e é relatado.
+pub(crate) fn remove_copied(path: &Path, copied: &HashSet<Stamp>) -> Deleted {
+    let deletion = Deletion {
+        done: Deleted::default(),
+        read_only: ReadOnly::Unlock,
+        only: Some(copied),
+    };
+    run(path, path, deletion)
+}
+
+fn run(path: &Path, shown: &Path, mut deletion: Deletion<'_>) -> Deleted {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) => return Deleted::refused(io_issue(shown, &e)),

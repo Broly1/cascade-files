@@ -180,6 +180,7 @@ export default function App() {
   const colReq = useRef(0);
   const prevReq = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const pasting = useRef(false);
   const gridRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ paths: string[]; entries: FileEntry[] }>({ paths: [], entries: [] });
 
@@ -327,6 +328,8 @@ export default function App() {
     return viewMode === "columns" ? visibleOf(activeCol, activeIndex) : flatEntries;
   }, [activeCol, activeIndex, viewMode, visibleOf, flatEntries]);
 
+  // Só o que está na tela entra na seleção: a busca não pode deixar um Delete
+  // alcançar itens que ela escondeu.
   const selectedEntries = useMemo(
     () => (activeCol ? visibleSelection(activeCol, activeVisibleList) : []),
     [activeCol, activeVisibleList],
@@ -894,7 +897,8 @@ export default function App() {
     } catch {
       // Fallback para área de transferência interna se a leitura do SO falhar
     }
-    if (!sourcePaths.length) return;
+    if (!sourcePaths.length || pasting.current) return;
+    pasting.current = true;
     try {
       if (sourceMode === "cut") {
         await api.moveEntries(sourcePaths, targetDir);
@@ -906,10 +910,13 @@ export default function App() {
         await api.copyEntries(sourcePaths, targetDir);
         notify(t("itemsPasted"));
       }
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      // Cancelado ou com erro, parte pode já ter chegado.
       await reloadColumns();
       api.getDiskSpace(targetDir).then(setSpace).catch(() => {});
-    } catch (e) {
-      notify(String(e));
+      pasting.current = false;
     }
   };
 
@@ -975,12 +982,13 @@ export default function App() {
 
   // ---------- drag & drop ----------
   const handleDragStart = (ev: React.DragEvent, entry: FileEntry, col: ColumnData) => {
-    // Na coluna ativa, só o que está à vista: a busca não arrasta itens escondidos.
-    const marked =
-      col.path === activeCol?.path
+    const inSel = col.selectedPaths.includes(entry.path);
+    // Na coluna ativa a busca esconde itens: arrastar leva só os visíveis.
+    const entries = !inSel
+      ? [entry]
+      : col.path === activeCol?.path
         ? selectedEntries
         : col.entries.filter((e) => col.selectedPaths.includes(e.path));
-    const entries = marked.some((e) => e.path === entry.path) ? marked : [entry];
     const paths = entries.map((e) => e.path);
     dragRef.current = { paths, entries };
     const uriList =

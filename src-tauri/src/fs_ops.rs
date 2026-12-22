@@ -1,6 +1,7 @@
 use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
 use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
+use crate::safe_fs::delete::{ReadOnly, Stamp, remove, remove_copied, stamp};
 use crate::safe_fs::trash::Trash;
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
@@ -589,10 +590,17 @@ where
     F: FnMut(u64),
 {
     if cancel.load(Ordering::Relaxed) {
-        return Err("Operação cancelada.".into());
+        return Err(UserError::TransferCancelled.into());
     }
-    let mut reader = fs::File::open(src).map_err(|e| e.to_string())?;
-    let mut writer = fs::File::create(dst).map_err(|e| e.to_string())?;
+    let mut reader = fs::File::open(src).map_err(io_error)?;
+    let mode = plain_mode(&reader.metadata().map_err(io_error)?);
+    // Durante a cópia, ninguém lê o que a origem não deixava ler.
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode | 0o600)
+        .open(dst)
+        .map_err(io_error)?;
     let mut buf = vec![0u8; 1024 * 1024];
     let mut copied = 0u64;
     loop {
@@ -621,11 +629,10 @@ where
     if let Err(e) = writer.flush() {
         drop(writer);
         let _ = fs::remove_file(dst);
-        return Err(e.to_string());
+        return Err(io_error(e));
     }
-    if let Ok(meta) = fs::metadata(src) {
-        let _ = fs::set_permissions(dst, meta.permissions());
-    }
+    // Alguns sistemas de arquivos, como o FAT, não guardam permissões.
+    let _ = writer.set_permissions(fs::Permissions::from_mode(mode));
     Ok(copied)
 }
 
@@ -633,6 +640,7 @@ fn copy_recursive_inner(
     src: &Path,
     dst: &Path,
     visited: &mut HashSet<PathBuf>,
+    copied: &mut HashSet<Stamp>,
     cancel: &AtomicBool,
     mut tracker: Option<&mut TransferTracker<'_>>,
 ) -> Result<(), String> {
@@ -645,6 +653,7 @@ fn copy_recursive_inner(
         {
             let target = fs::read_link(src).map_err(io_error)?;
             std::os::unix::fs::symlink(&target, dst).map_err(io_error)?;
+            copied.insert(stamp(&sym));
             if let Some(t) = tracker.as_deref_mut() {
                 t.files_done = t.files_done.saturating_add(1);
                 t.emit(false, false, false);
@@ -667,19 +676,35 @@ fn copy_recursive_inner(
         if !visited.insert(s.clone()) {
             return Err(UserError::IntoItself.into());
         }
-        fs::create_dir_all(dst).map_err(io_error)?;
+        let mode = plain_mode(&sym);
+        // Nunca mais aberta que a origem; o dono precisa escrever até o fim da cópia.
+        fs::DirBuilder::new()
+            .mode(mode | 0o700)
+            .create(dst)
+            .map_err(io_error)?;
         for item in fs::read_dir(src).map_err(io_error)? {
             let item = item.map_err(io_error)?;
             copy_recursive_inner(
                 &item.path(),
                 &dst.join(item.file_name()),
                 visited,
+                copied,
                 cancel,
                 tracker.as_deref_mut(),
             )?;
         }
         visited.remove(&s);
+        if mode & 0o700 != 0o700
+            && let Ok(created) = fs::metadata(dst)
+        {
+            let mode = plain_mode(&created) & mode;
+            let _ = fs::set_permissions(dst, fs::Permissions::from_mode(mode));
+        }
     } else {
+        // Abrir um FIFO para ler esperaria para sempre por quem escreva nele.
+        if !sym.is_file() {
+            return Err(UserError::SpecialFile.into());
+        }
         if let Some(t) = tracker.as_deref_mut() {
             t.current_file = src
                 .file_name()
@@ -693,7 +718,9 @@ fn copy_recursive_inner(
                 t.emit(false, false, false);
             }
         })?;
-        if let Some(t) = tracker.as_deref_mut() {
+        // A marca é de antes da cópia: se mudou durante ela, a origem fica.
+        copied.insert(stamp(&sym));
+        if let Some(t) = tracker {
             t.files_done = t.files_done.saturating_add(1);
             t.emit(false, false, false);
         }
@@ -795,8 +822,15 @@ pub(crate) fn copy_entries_sync(
     for (sp, name) in validated {
         let target = unique_dest_path(dest, &name);
         let mut visited = HashSet::new();
-        if let Err(e) =
-            copy_recursive_inner(&sp, &target, &mut visited, &cancel, Some(&mut tracker))
+        if let Err(e) = copy_recursive_inner(
+            &sp,
+            &target,
+            &mut visited,
+            &mut HashSet::new(),
+            &cancel,
+            Some(&mut tracker),
+        )
+        .inspect_err(|e| discard_partial(&target, e))
         {
             res = Err(e);
             break;
@@ -907,12 +941,20 @@ pub fn parse_trashinfo_path(content: &str, home: &Path) -> Option<PathBuf> {
     Some(if p.is_absolute() { p } else { home.join(p) })
 }
 
-fn remove_any(p: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-    if meta.is_dir() && !meta.file_type().is_symlink() {
-        fs::remove_dir_all(p).map_err(|e| e.to_string())
+/// Tira o que uma cópia interrompida deixou no destino, que era um caminho livre.
+fn discard_partial(target: &Path, error: &str) {
+    // "Já existe" quer dizer que o que está lá não é nosso.
+    if error != String::from(UserError::NameTaken) {
+        remove(target, ReadOnly::Unlock);
+    }
+}
+
+/// Apaga a origem depois de copiá-la para outro disco.
+fn remove_moved(src: &Path, copied: &HashSet<Stamp>) -> Result<(), String> {
+    if remove_copied(src, copied).issues.is_empty() {
+        Ok(())
     } else {
-        fs::remove_file(p).map_err(|e| e.to_string())
+        Err(UserError::SourceKept.into())
     }
 }
 
@@ -922,12 +964,18 @@ fn move_path_with_progress(
     cancel: &AtomicBool,
     tracker: Option<&mut TransferTracker<'_>>,
 ) -> Result<(), String> {
-    if fs::rename(src, dst).is_ok() {
-        return Ok(());
+    match fs::rename(src, dst) {
+        Ok(()) => return Ok(()),
+        // Só outro disco pede copiar e apagar. Qualquer outra recusa vale: copiar
+        // mesmo assim poderia esvaziar uma origem que não se deixa mover.
+        Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(io_error(e)),
+        Err(_) => {}
     }
     let mut visited = HashSet::new();
-    copy_recursive_inner(src, dst, &mut visited, cancel, tracker)?;
-    remove_any(src)
+    let mut copied = HashSet::new();
+    copy_recursive_inner(src, dst, &mut visited, &mut copied, cancel, tracker)
+        .inspect_err(|e| discard_partial(dst, e))?;
+    remove_moved(src, &copied)
 }
 
 fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
@@ -1633,12 +1681,181 @@ pub fn parse_odt_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::{TestDir, chmod, mode_of, write};
+    use std::os::unix::ffi::OsStringExt;
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cascade-test-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_refused_move_does_not_empty_the_source() {
+        let d = TestDir::new("move-refused");
+        write(d.join("locked/folder/a"), 3);
+        chmod(&d.join("locked"), 0o500);
+        let dst = d.join("moved");
+        let result = move_path(&d.join("locked/folder"), &dst);
+        chmod(&d.join("locked"), 0o700);
+        assert_eq!(result, Err(UserError::NoPermission.into()));
+        assert!(d.join("locked/folder/a").exists());
+        assert!(!dst.exists());
+    }
+
+    #[test]
+    fn a_fifo_is_refused_instead_of_blocking_the_copy() {
+        let d = TestDir::new("copy-fifo");
+        write(d.join("src/a"), 3);
+        fs::create_dir(d.join("dst")).unwrap();
+        let fifo = std::ffi::CString::new(d.join("src/pipe").into_os_string().into_vec()).unwrap();
+        // SAFETY: o caminho é uma string C válida.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let text = |path: PathBuf| path.to_string_lossy().to_string();
+        let result = copy_entries_sync(vec![text(d.join("src"))], text(d.join("dst")), None);
+        assert_eq!(result.unwrap_err(), String::from(UserError::SpecialFile));
+        // O que chegou a ser copiado não fica no destino.
+        assert!(!d.join("dst/src").exists());
+    }
+
+    #[test]
+    fn what_was_not_copied_stays_in_the_source() {
+        let d = TestDir::new("move-late-file");
+        write(d.join("src/copied"), 3);
+        write(d.join("src/changed"), 3);
+        let cancel = AtomicBool::new(false);
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        let mut copied = HashSet::new();
+        copy_recursive_inner(&src, &dst, &mut HashSet::new(), &mut copied, &cancel, None).unwrap();
+        write(d.join("src/late"), 3);
+        write(d.join("src/changed"), 9);
+        assert_eq!(
+            remove_moved(&src, &copied),
+            Err(UserError::SourceKept.into())
+        );
+        assert!(!src.join("copied").exists());
+        assert!(src.join("late").exists() && src.join("changed").exists());
+    }
+
+    #[test]
+    fn a_copy_is_never_more_open_than_the_source() {
+        let d = TestDir::new("copy-modes");
+        write(d.join("src/private/key"), 3);
+        write(d.join("src/private/tool"), 3);
+        write(d.join("src/locked/a"), 3);
+        for (path, mode) in [
+            ("src/private/key", 0o600),
+            ("src/private/tool", 0o6755),
+            ("src/private", 0o700),
+            ("src/locked", 0o500),
+        ] {
+            chmod(&d.join(path), mode);
+        }
+        let cancel = AtomicBool::new(false);
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        let mut copied = HashSet::new();
+        copy_recursive_inner(&src, &dst, &mut HashSet::new(), &mut copied, &cancel, None).unwrap();
+        assert_eq!(mode_of(&dst.join("private")), 0o700);
+        assert_eq!(mode_of(&dst.join("private/key")), 0o600);
+        // Os bits especiais não acompanham a cópia.
+        assert_eq!(mode_of(&dst.join("private/tool")), 0o755);
+        assert_eq!(mode_of(&dst.join("locked")), 0o500);
+        assert_eq!(fs::read(dst.join("locked/a")).unwrap(), [1u8; 3]);
+    }
+
+    #[test]
+    fn a_private_file_is_private_while_it_is_copied() {
+        let d = TestDir::new("copy-window");
+        write(d.join("key"), 3 * 1024 * 1024);
+        chmod(&d.join("key"), 0o600);
+        let cancel = AtomicBool::new(false);
+        let copy = d.join("copy");
+        copy_file_chunked(&d.join("key"), &copy, &cancel, |_| {
+            assert_eq!(mode_of(&copy), 0o600);
+        })
+        .unwrap();
+        // Nunca escreve por cima do que já está lá, nem por um link.
+        assert!(copy_file_chunked(&d.join("key"), &copy, &cancel, |_| {}).is_err());
+    }
+
+    #[test]
+    fn deleting_refuses_everything_when_one_path_is_outside_the_trash() {
+        let d = TestDir::new("delete-items");
+        let trash = Trash::new(d.join("Trash"));
+        write(trash.files().join("a"), 1);
+        write(trash.info_of("a".as_ref()), 1);
+        write(d.join("thesis"), 1);
+        let paths = |list: &[PathBuf]| -> Vec<String> {
+            list.iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect()
+        };
+        let inside = trash.files().join("a");
+        let mixed = paths(&[inside.clone(), d.join("thesis")]);
+        assert_eq!(
+            delete_items(&trash, &mixed).unwrap_err(),
+            "error:notInTrash"
+        );
+        assert!(inside.exists() && d.join("thesis").exists());
+        // Pedido duas vezes, some uma vez, sem falha.
+        let twice = paths(&[inside.clone(), inside.clone()]);
+        assert_eq!(delete_items(&trash, &twice), Ok(Vec::new()));
+        assert!(!inside.exists() && !trash.info_of("a".as_ref()).exists());
+    }
+
+    #[test]
+    fn restoring_puts_the_item_back_beside_a_newer_one() {
+        let d = TestDir::new("restore-item");
+        let trash = Trash::new(d.join("Trash"));
+        write(trash.files().join("a.txt"), 5);
+        let info = format!("[Trash Info]\nPath={}\n", d.join("home/a.txt").display());
+        write(trash.info_of("a.txt".as_ref()), 0);
+        fs::write(trash.info_of("a.txt".as_ref()), info).unwrap();
+        write(d.join("home/a.txt"), 1);
+        let restored = restore_item(&trash, "a.txt".as_ref()).unwrap();
+        assert_eq!(fs::metadata(restored).unwrap().len(), 5);
+        assert_eq!(fs::metadata(d.join("home/a.txt")).unwrap().len(), 1);
+        let gone = restore_item(&trash, "a.txt".as_ref());
+        assert_eq!(gone.unwrap_err(), "error:noRestoreInfo");
+    }
+
+    #[test]
+    fn name_problems_reach_the_interface_as_codes() {
+        let d = TestDir::new("names");
+        write(d.join("a"), 1);
+        std::os::unix::fs::symlink("nowhere", d.join("broken")).unwrap();
+        let path = |name: &str| d.join(name).to_string_lossy().to_string();
+        let create = |name: &str| {
+            let created = create_directory(d.to_string_lossy().to_string(), name.into());
+            tauri::async_runtime::block_on(created).map(|entry| entry.name)
+        };
+        let rename = |name: &str| {
+            let renamed = rename_entry(path("a"), name.into());
+            tauri::async_runtime::block_on(renamed).map(|entry| entry.name)
+        };
+        for (name, code) in [
+            ("x/y", "error:invalidName"),
+            ("broken", "error:nameTaken"),
+            (&*"n".repeat(300), "error:nameTooLong"),
+        ] {
+            assert_eq!(create(name), Err(code.into()));
+            assert_eq!(rename(name), Err(code.into()));
+        }
+        assert_eq!(create("a"), Err("error:nameTaken".into()));
+        assert_eq!(create("new"), Ok("new".into()));
+        assert_eq!(rename("b"), Ok("b".into()));
+    }
+
+    #[test]
+    fn a_temporary_file_never_reuses_a_name() {
+        let d = TestDir::new("beside");
+        let image = d.join("photo.WEBP");
+        let (first, _) = new_file_beside(&image).unwrap();
+        let (second, _) = new_file_beside(&image).unwrap();
+        assert_ne!(first, second);
+        assert_eq!((first.parent(), mode_of(&first)), (image.parent(), 0o600));
+        assert_eq!(first.extension().unwrap(), "webp");
     }
 
     #[test]
