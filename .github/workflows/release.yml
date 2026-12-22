@@ -29,6 +29,7 @@ jobs:
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
+            libwayland-dev \
             patchelf \
             flatpak \
             desktop-file-utils \

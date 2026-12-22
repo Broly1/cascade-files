@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 static WINDOW_READY: AtomicBool = AtomicBool::new(false);
@@ -167,6 +167,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // O escopo "**" não cobre diretórios ocultos como ~/.config.
+            app.asset_protocol_scope()
+                .allow_directory(system::folder_icons_dir(), false)?;
+
             let saved = load_window_state();
             let (init_w, init_h) = saved
                 .as_ref()
@@ -219,6 +223,7 @@ pub fn run() {
             fs_ops::get_file_preview,
             fs_ops::render_pdf_page,
             fs_ops::create_directory,
+            fs_ops::create_file,
             fs_ops::rename_entry,
             fs_ops::copy_entries,
             fs_ops::cancel_transfer,
@@ -258,6 +263,9 @@ pub fn run() {
             system::list_tagged_entries,
             system::get_folder_colors,
             system::save_folder_colors,
+            system::get_folder_icons,
+            system::save_folder_icons,
+            system::choose_folder_icon,
             system::copy_text_to_clipboard,
             system::analyze_drive_storage,
             system::scan_cleaner,

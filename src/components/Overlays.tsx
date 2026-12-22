@@ -113,6 +113,7 @@ interface DialogsProps {
   dialog: DialogState;
   onClose: () => void;
   onCreateFolder: (parent: string, name: string) => void;
+  onCreateFile: (parent: string, name: string) => void;
   onRename: (entry: FileEntry, name: string) => void;
   onEmptyTrash: () => void;
   onDeletePermanently: (entries: FileEntry[]) => void;
@@ -144,6 +145,7 @@ export function Dialogs({
   dialog,
   onClose,
   onCreateFolder,
+  onCreateFile,
   onRename,
   onEmptyTrash,
   onDeletePermanently,
@@ -173,7 +175,9 @@ export function Dialogs({
         ? dialog.entry.name
         : dialog.type === "newFolder"
           ? t("newFolderDefaultName")
-          : "",
+          : dialog.type === "newFile"
+            ? t("newFileDefaultName")
+            : "",
     );
     if (dialog.type === "openWith") {
       api
@@ -183,12 +187,14 @@ export function Dialogs({
     }
   }, [dialog]);
 
-  if (!dialog) return null;
+  // O diálogo de ícone de pasta tem componente próprio.
+  if (!dialog || dialog.type === "folderIcon") return null;
 
   const submit = () => {
     const v = value.trim();
     if (!v || busy) return;
     if (dialog.type === "newFolder") onCreateFolder(dialog.parent, v);
+    if (dialog.type === "newFile") onCreateFile(dialog.parent, v);
     if (dialog.type === "rename") onRename(dialog.entry, v);
     if (dialog.type === "newTag") onCreateTag(v, tagColor);
     if (dialog.type === "fileeConvert") {
@@ -345,7 +351,13 @@ export function Dialogs({
           </>
         ) : (
           <>
-            <h3>{dialog.type === "newFolder" ? t("newFolderTitleDlg") : t("renameTitleDlg")}</h3>
+            <h3>
+              {dialog.type === "newFolder"
+                ? t("newFolderTitleDlg")
+                : dialog.type === "newFile"
+                  ? t("newFileTitleDlg")
+                  : t("renameTitleDlg")}
+            </h3>
             <input
               autoFocus
               className="dlg-input"
@@ -359,7 +371,9 @@ export function Dialogs({
                 {t("cancel")}
               </button>
               <button className="btn primary" onClick={submit}>
-                {dialog.type === "newFolder" ? t("create") : t("renameTitleDlg")}
+                {dialog.type === "newFolder" || dialog.type === "newFile"
+                  ? t("create")
+                  : t("renameTitleDlg")}
               </button>
             </div>
           </>

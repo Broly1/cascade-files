@@ -680,6 +680,25 @@ pub async fn create_directory(parent_path: String, name: String) -> Result<FileE
 }
 
 #[tauri::command]
+pub async fn create_file(parent_path: String, name: String) -> Result<FileEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_name(&name)?;
+        let p = Path::new(&parent_path).join(&name);
+        if p.exists() {
+            return Err("Já existe um item com esse nome.".into());
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&p)
+            .map_err(|e| e.to_string())?;
+        entry_from_path(&p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn rename_entry(old_path: String, new_name: String) -> Result<FileEntry, String> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&new_name)?;

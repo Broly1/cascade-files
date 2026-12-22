@@ -246,3 +246,25 @@ pub struct TransferProgress {
     pub done: bool,
     pub cancelled: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderIcon {
+    pub image: String,
+    pub style: String,
+    #[serde(default = "one")]
+    pub aspect: f64,
+    #[serde(default = "half")]
+    pub x: f64,
+    #[serde(default = "half")]
+    pub y: f64,
+    #[serde(default = "one")]
+    pub zoom: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+fn half() -> f64 {
+    0.5
+}

@@ -1,13 +1,15 @@
 use crate::fs_ops::{entry_from_path, home_dir, sort_entries, RECENT_PATH, TRASH_PATH};
 use crate::models::{
-    AppCandidate, CleanerCategory, CleanerResult, DriveInfo, DriveStorageReport, FileEntry,
+    AppCandidate, CleanerCategory, CleanerResult, DriveInfo, DriveStorageReport, FileEntry, FolderIcon,
     InitialTarget, NetworkMount, SidebarPlace, StorageCategory, SystemClipboardData,
     SystemPreferences, TagDef, TagsStore, UpdateInfo, WindowControlAssetSet, WindowControlsAssets,
     WindowControlsDotColors, WindowControlsTheme,
 };
 use serde_json::Value;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 #[cfg(target_os = "linux")]
@@ -2651,6 +2653,153 @@ pub fn save_folder_colors(colors: HashMap<String, String>) -> Result<(), String>
     fs::write(&path, json).map_err(|e| e.to_string())
 }
 
+const FOLDER_ICON_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico"];
+const MAX_FOLDER_ICON_BYTES: u64 = 5 * 1024 * 1024;
+
+pub(crate) fn folder_icons_dir() -> PathBuf {
+    config_file("folder-icons")
+}
+
+#[tauri::command]
+pub fn get_folder_icons() -> HashMap<String, FolderIcon> {
+    fs::read_to_string(config_file("folder-icons.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn save_folder_icons(icons: HashMap<String, FolderIcon>) -> Result<(), String> {
+    let path = config_file("folder-icons.json");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(&icons).map_err(|e| e.to_string())?;
+    fs::write(&path, json).map_err(|e| e.to_string())?;
+
+    // Remove cópias que nenhuma pasta usa mais.
+    if let Ok(dir) = fs::read_dir(folder_icons_dir()) {
+        for file in dir.flatten().map(|f| f.path()) {
+            if !icons.values().any(|used| Path::new(&used.image) == file) {
+                let _ = fs::remove_file(file);
+            }
+        }
+    }
+    Ok(())
+}
+
+const MAX_FOLDER_ICON_DIM: i32 = 256;
+
+fn maybe_downscale_raster_icon(source: &Path, ext: &str) -> Option<(Vec<u8>, &'static str)> {
+    if matches!(ext, "svg" | "ico" | "gif") {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let pb = gdk_pixbuf::Pixbuf::from_file(source).ok()?;
+        let (w, h) = (pb.width(), pb.height());
+        if w <= MAX_FOLDER_ICON_DIM && h <= MAX_FOLDER_ICON_DIM {
+            return None;
+        }
+        let (nw, nh) = if w >= h {
+            (
+                MAX_FOLDER_ICON_DIM,
+                ((h as f64 * MAX_FOLDER_ICON_DIM as f64) / w as f64).round().max(1.0) as i32,
+            )
+        } else {
+            (
+                ((w as f64 * MAX_FOLDER_ICON_DIM as f64) / h as f64).round().max(1.0) as i32,
+                MAX_FOLDER_ICON_DIM,
+            )
+        };
+        let scaled = pb.scale_simple(nw, nh, gdk_pixbuf::InterpType::Bilinear)?;
+        let png_bytes = scaled.save_to_bufferv("png", &[]).ok()?;
+        Some((png_bytes, "png"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = source;
+        None
+    }
+}
+
+/// Copia a imagem para a configuração do app, para o ícone não sumir se o original for movido.
+fn import_folder_icon(source: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| FOLDER_ICON_EXTS.contains(&e.as_str()))
+        .ok_or("Unsupported image format")?;
+    let meta = fs::metadata(source).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_FOLDER_ICON_BYTES {
+        return Err("Image must be a file of at most 5 MB".into());
+    }
+    let (bytes, out_ext) = match maybe_downscale_raster_icon(source, &ext) {
+        Some((scaled, new_ext)) => (scaled, new_ext.to_string()),
+        None => (fs::read(source).map_err(|e| e.to_string())?, ext),
+    };
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let dest = dest_dir.join(format!("{:016x}.{out_ext}", hasher.finish()));
+    fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+/// Abre o seletor de arquivos nativo. Retorna `None` se o usuário cancelar.
+#[tauri::command]
+pub async fn choose_folder_icon(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    title: String,
+    filter_name: String,
+) -> Result<Option<String>, String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, window, title, filter_name);
+        Ok(None)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Option<PathBuf>>(1);
+        app.run_on_main_thread(move || {
+            use gtk::prelude::{FileChooserExt, NativeDialogExt};
+            let parent = window.gtk_window().ok();
+            let dialog = gtk::FileChooserNative::new(
+                Some(&title),
+                parent.as_ref(),
+                gtk::FileChooserAction::Open,
+                None,
+                None,
+            );
+            dialog.set_modal(true);
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some(&filter_name));
+            for ext in FOLDER_ICON_EXTS {
+                filter.add_pattern(&format!("*.{ext}"));
+                filter.add_pattern(&format!("*.{}", ext.to_ascii_uppercase()));
+            }
+            dialog.add_filter(filter);
+            let picked = (dialog.run() == gtk::ResponseType::Accept)
+                .then(|| dialog.filename())
+                .flatten();
+            let _ = tx.send(picked);
+        })
+        .map_err(|e| e.to_string())?;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let Some(source) = rx.recv().map_err(|e| e.to_string())? else {
+                return Ok(None);
+            };
+            let dest = import_folder_icon(&source, &folder_icons_dir())?;
+            Ok(Some(dest.to_string_lossy().into_owned()))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
 #[tauri::command]
 pub async fn copy_text_to_clipboard(app: tauri::AppHandle, text: String) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
@@ -3027,6 +3176,17 @@ fn clear_dir_contents(dir: &Path, skip_names: &[&str]) -> (u64, Vec<String>) {
     (freed, errors)
 }
 
+/// Apaga as imagens copiadas e a lista que liga cada pasta à sua imagem.
+fn clear_folder_icons(icons_dir: &Path, index: &Path) -> (u64, Vec<String>) {
+    let (freed, mut errors) = clear_dir_contents(icons_dir, &[]);
+    if let Err(e) = fs::remove_file(index) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            errors.push(format!("{}: {}", index.display(), e));
+        }
+    }
+    (freed, errors)
+}
+
 fn current_uid() -> Option<u32> {
     Command::new("id")
         .arg("-u")
@@ -3240,6 +3400,20 @@ fn scan_cleaner_sync() -> Vec<CleanerCategory> {
         },
     ];
 
+    // Só aparece para quem usa ícones personalizados.
+    let (icons_b, icons_c) = dir_size_and_count(&folder_icons_dir());
+    if icons_c > 0 {
+        categories.push(CleanerCategory {
+            id: "folder_icons".into(),
+            name: "Ícones de Pastas".into(),
+            description: "Imagens dos ícones personalizados. Ao limpar, as pastas voltam ao ícone padrão".into(),
+            bytes: icons_b,
+            item_count: icons_c,
+            requires_root: false,
+            default_selected: false,
+        });
+    }
+
     if Path::new("/var/cache/apt/archives").is_dir() {
         let (apt_b, apt_c) = measure_apt_cache();
         categories.push(CleanerCategory {
@@ -3391,6 +3565,17 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
                     }
                     cleaned_ids.push(id.clone());
                 }
+                "folder_icons" => {
+                    let (b, errs) = clear_folder_icons(
+                        &folder_icons_dir(),
+                        &config_file("folder-icons.json"),
+                    );
+                    freed_bytes = freed_bytes.saturating_add(b);
+                    if errs.is_empty() {
+                        cleaned_ids.push(id.clone());
+                    }
+                    errors.extend(errs);
+                }
                 "apt_cache" => need_apt = true,
                 "pacman_cache" => need_pacman = true,
                 "dnf_cache" => need_dnf = true,
@@ -3469,6 +3654,24 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn imports_only_supported_folder_icons() {
+        let root = std::env::temp_dir().join(format!("cascade-icon-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let image = root.join("Photo.PNG");
+        let text = root.join("notes.txt");
+        std::fs::write(&image, b"png").unwrap();
+        std::fs::write(&text, b"txt").unwrap();
+        let dest = root.join("icons");
+
+        let copied = super::import_folder_icon(&image, &dest).unwrap();
+        assert_eq!(copied.extension().unwrap(), "png");
+        assert_eq!(std::fs::read(&copied).unwrap(), b"png");
+        assert!(super::import_folder_icon(&text, &dest).is_err());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::*;
 
     #[test]
@@ -3802,6 +4005,24 @@ mod tests {
         assert_eq!(xdg_dir(&map, "XDG_DOCUMENTS_DIR", "DOCUMENTS", "Documents"), None);
         assert_eq!(xdg_dir(&map, "XDG_MUSIC_DIR", "MUSIC", "Music"), None);
         assert_eq!(xdg_dir(&map, "XDG_PICTURES_DIR", "PICTURES", "Pictures"), Some(format!("{home}/Fotos")));
+    }
+
+    #[test]
+    fn clear_folder_icons_removes_images_and_index() {
+        let d = std::env::temp_dir().join(format!("cascade-icons-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let icons = d.join("folder-icons");
+        fs::create_dir_all(&icons).unwrap();
+        fs::write(icons.join("a.png"), vec![1u8; 64]).unwrap();
+        let index = d.join("folder-icons.json");
+        fs::write(&index, "{}").unwrap();
+
+        let (freed, errs) = clear_folder_icons(&icons, &index);
+        assert!(errs.is_empty());
+        assert_eq!(freed, 64);
+        assert!(!icons.join("a.png").exists());
+        assert!(!index.exists());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

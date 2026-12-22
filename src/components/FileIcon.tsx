@@ -21,6 +21,7 @@ import { api, getAssetUrl } from "../api/tauri";
 import type { FileEntry } from "../types/files";
 import { SystemIcon, placeIconName, systemIconUrl, useSystemIcons } from "../utils/systemIcons";
 import { useThemeFileIcon } from "../utils/iconCache";
+import { FolderGlyph } from "./FolderGlyph";
 
 const MAX_DIRECT_THUMB_BYTES = 512 * 1024;
 const MAX_CACHED_THUMB_BYTES = 60 * 1024 * 1024;
@@ -174,24 +175,21 @@ export function FileIcon({
   );
 
   if (entry.category === "folder") {
-    // The user's icon theme, unless the folder has a Cascade color.
+    // Custom folder image > folder color > desktop icon theme > built-in folder icon.
     const themedFolder = folderColor
       ? null
       : systemIconUrl(sysIcons, sysIcons.specialFolders[entry.path] ?? "folder") ??
         systemIconUrl(sysIcons, "folder");
-    if (themedFolder) {
-      return (
-        <img
-          className="sys-icon"
-          src={themedFolder}
-          width={size}
-          height={size}
-          draggable={false}
-          alt=""
-        />
-      );
-    }
-    return (
+    const fallback = themedFolder ? (
+      <img
+        className="sys-icon"
+        src={themedFolder}
+        width={size}
+        height={size}
+        draggable={false}
+        alt=""
+      />
+    ) : (
       <Folder
         size={size}
         className={"ic-folder" + (folderColor ? " custom-color" : "")}
@@ -200,6 +198,7 @@ export function FileIcon({
         strokeWidth={1.2}
       />
     );
+    return <FolderGlyph path={entry.path} size={size} color={folderColor} fallback={fallback} />;
   }
   if (thumbSrc) {
     return (
