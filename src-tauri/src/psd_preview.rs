@@ -1,4 +1,5 @@
-use crate::fs_ops::{fnv1a_hex, preview_cache_dir, prune_cache};
+use crate::fs_ops::fnv1a_hex;
+use crate::preview_cache::{preview_cache_dir, prune_cache};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use std::fs;
@@ -115,11 +116,14 @@ fn downscale_rgba(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> (u32, u32, Vec<u
     let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
     for dy in 0..dh {
         let y0 = (dy as u64 * h as u64 / dh as u64) as usize;
-        let y1 = (((dy + 1) as u64 * h as u64 + dh as u64 - 1) / dh as u64).min(h as u64) as usize;
+        let y1 = ((dy + 1) as u64 * h as u64)
+            .div_ceil(dh as u64)
+            .min(h as u64) as usize;
         for dx in 0..dw {
             let x0 = (dx as u64 * w as u64 / dw as u64) as usize;
-            let x1 =
-                (((dx + 1) as u64 * w as u64 + dw as u64 - 1) / dw as u64).min(w as u64) as usize;
+            let x1 = ((dx + 1) as u64 * w as u64)
+                .div_ceil(dw as u64)
+                .min(w as u64) as usize;
             let mut sum = [0u64; 4];
             let mut count = 0u64;
             for sy in y0..y1.max(y0 + 1) {
@@ -152,6 +156,8 @@ fn unmatte_white(c: u8, a: u8) -> u8 {
     }
 }
 
+// Os laços indexam várias planas em paralelo pela mesma posição.
+#[allow(clippy::needless_range_loop)]
 fn decode_composite_rgba(
     f: &mut fs::File,
     ver: u16,
@@ -329,7 +335,7 @@ pub fn render_psd_preview_cached(path: &Path, max_dim: u32) -> Result<(String, u
     let color_mode = read_u16_be(&mut f)?;
 
     let key = format!("{}|{}|{}|{}", path.display(), mtime, meta.len(), max_dim);
-    let dir = preview_cache_dir();
+    let dir = preview_cache_dir()?;
     let stem = format!("psd_{}", fnv1a_hex(&key));
     let out_png = dir.join(format!("{stem}.png"));
     if out_png.exists() {
@@ -365,16 +371,16 @@ pub fn render_psd_preview_cached(path: &Path, max_dim: u32) -> Result<(String, u
             let mut data = vec![0u8; dlen];
             f.read_exact(&mut data).map_err(|e| e.to_string())?;
             let fmt = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-            if fmt == 1 {
-                if let Some(pos) = data[28..].windows(2).position(|w| w == [0xFF, 0xD8]) {
-                    thumb_jpeg = Some(data[28 + pos..].to_vec());
-                }
+            if fmt == 1
+                && let Some(pos) = data[28..].windows(2).position(|w| w == [0xFF, 0xD8])
+            {
+                thumb_jpeg = Some(data[28 + pos..].to_vec());
             }
         } else {
             f.seek(SeekFrom::Current(dlen as i64))
                 .map_err(|e| e.to_string())?;
         }
-        if dlen % 2 != 0 {
+        if !dlen.is_multiple_of(2) {
             f.seek(SeekFrom::Current(1)).map_err(|e| e.to_string())?;
         }
     }

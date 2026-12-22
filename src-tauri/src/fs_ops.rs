@@ -1,5 +1,6 @@
 use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
 use crate::paths::home_dir;
+use crate::preview_cache::{preview_cache_dir, prune_cache};
 use crate::safe_fs::trash::Trash;
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
@@ -573,6 +574,11 @@ fn measure_tree(
     }
 }
 
+/// Permissões sem os bits especiais: uma cópia nunca ganha setuid nem setgid.
+fn plain_mode(meta: &fs::Metadata) -> u32 {
+    meta.permissions().mode() & 0o777
+}
+
 pub fn copy_file_chunked<F>(
     src: &Path,
     dst: &Path,
@@ -1121,12 +1127,6 @@ pub async fn empty_trash() -> Result<Vec<FsIssue>, String> {
 
 // ---------------- PDF ----------------
 
-pub(crate) fn preview_cache_dir() -> PathBuf {
-    let d = std::env::temp_dir().join("cascade-preview-cache");
-    let _ = fs::create_dir_all(&d);
-    d
-}
-
 pub(crate) fn fnv1a_hex(input: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in input.as_bytes() {
@@ -1134,26 +1134,6 @@ pub(crate) fn fnv1a_hex(input: &str) -> String {
         h = h.wrapping_mul(0x100000001b3);
     }
     format!("{h:016x}")
-}
-
-pub(crate) fn prune_cache(dir: &Path, keep: usize) {
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, e.path()))
-        })
-        .collect();
-    if files.len() <= keep {
-        return;
-    }
-    files.sort_by_key(|(t, _)| *t);
-    let extra = files.len() - keep;
-    for (_, p) in files.iter().take(extra) {
-        let _ = fs::remove_file(p);
-    }
 }
 
 fn read_pdf_page_count(path: &Path) -> Option<u32> {
@@ -1183,7 +1163,7 @@ fn render_pdf_page_cached(path: &Path, page: u32, max_dim: u32) -> Result<String
         page,
         max_dim
     );
-    let dir = preview_cache_dir();
+    let dir = preview_cache_dir()?;
     let stem = format!("pdf_{}", fnv1a_hex(&key));
     let out_png = dir.join(format!("{stem}.png"));
     if out_png.exists() {
@@ -1231,7 +1211,7 @@ fn render_video_poster_cached(path: &Path) -> Result<String, String> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let key = format!("vid|{}|{}|{}", path.display(), mtime, meta.len());
-    let dir = preview_cache_dir();
+    let dir = preview_cache_dir()?;
     let out_jpg = dir.join(format!("vid_{}.jpg", fnv1a_hex(&key)));
     if out_jpg.exists() && fs::metadata(&out_jpg).map(|m| m.len() > 0).unwrap_or(false) {
         return Ok(out_jpg.to_string_lossy().to_string());
@@ -2056,8 +2036,9 @@ mod tests {
         let pb = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 400, 200).unwrap();
         pb.savev(&img_path, "png", &[]).unwrap();
 
-        let out1 = render_image_thumb_cached(&img_path, 96).unwrap();
-        let out2 = render_image_thumb_cached(&img_path, 96).unwrap();
+        fs::create_dir(d.join("cache")).unwrap();
+        let out1 = render_image_thumb_cached(&d.join("cache"), &img_path, 96).unwrap();
+        let out2 = render_image_thumb_cached(&d.join("cache"), &img_path, 96).unwrap();
         assert_eq!(out1, out2);
         let scaled = gdk_pixbuf::Pixbuf::from_file(&out1).unwrap();
         assert_eq!((scaled.width(), scaled.height()), (96, 48));
@@ -2148,6 +2129,22 @@ pub async fn search_filesystem(
     .map_err(|e| e.to_string())?
 }
 
+/// Cria, ao lado de `path`, um arquivo novo com nome imprevisível: numa pasta
+/// compartilhada, ninguém consegue pôr um link no lugar dele antes.
+fn new_file_beside(path: &Path) -> io::Result<(PathBuf, fs::File)> {
+    let mut random = [0u8; 8];
+    fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let ext = ext_of(path).unwrap_or_default();
+    let name = format!(".cascade-{:016x}.{ext}", u64::from_ne_bytes(random));
+    let new = path.with_file_name(name);
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    Ok((new, file))
+}
+
 fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -2161,28 +2158,28 @@ fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
         }
         let ext = ext_of(p).unwrap_or_default();
         if ext == "webp" {
-            let tmp = p.with_file_name(format!(
-                ".cascade-rot-{}.webp",
-                p.file_name().and_then(|n| n.to_str()).unwrap_or("img")
-            ));
-            let st = Command::new("ffmpeg")
-                .args([
-                    "-y",
-                    "-v",
-                    "error",
-                    "-i",
-                    &p.to_string_lossy(),
-                    "-vf",
-                    "transpose=2",
-                    &tmp.to_string_lossy(),
-                ])
+            let (tmp, file) = new_file_beside(p).map_err(|e| e.to_string())?;
+            let rotated = Command::new("ffmpeg")
+                .args(["-y", "-v", "error", "-i"])
+                .arg(p)
+                .args(["-vf", "transpose=2"])
+                .arg(&tmp)
                 .status()
-                .map_err(|e| format!("Falha ao executar ffmpeg: {e}"))?;
-            if !st.success() {
+                .map_err(|e| format!("Falha ao executar ffmpeg: {e}"))
+                .and_then(|status| {
+                    let done = status.success().then_some(());
+                    done.ok_or(UserError::RotateFailed.into())
+                })
+                .and_then(|()| {
+                    let mode = fs::metadata(p).map(|meta| plain_mode(&meta));
+                    mode.and_then(|mode| file.set_permissions(fs::Permissions::from_mode(mode)))
+                        .and_then(|()| fs::rename(&tmp, p))
+                        .map_err(|e| e.to_string())
+                });
+            if rotated.is_err() {
                 let _ = fs::remove_file(&tmp);
-                return Err("Não foi possível girar a imagem WebP.".into());
             }
-            fs::rename(&tmp, p).map_err(|e| e.to_string())?;
+            rotated?;
             return entry_from_path(p);
         }
 
@@ -2213,7 +2210,7 @@ pub async fn rotate_image_left(path: String) -> Result<FileEntry, String> {
         .map_err(|e| e.to_string())?
 }
 
-pub(crate) fn render_image_thumb_cached(path: &Path, max_dim: u32) -> Result<String, String> {
+fn render_image_thumb_cached(dir: &Path, path: &Path, max_dim: u32) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > 60 * 1024 * 1024 {
         return Err("Imagem muito grande para miniatura.".into());
@@ -2232,7 +2229,6 @@ pub(crate) fn render_image_thumb_cached(path: &Path, max_dim: u32) -> Result<Str
         meta.len(),
         max_dim
     );
-    let dir = preview_cache_dir();
     let out_png = dir.join(format!("thumb_{}.png", fnv1a_hex(&key)));
     if out_png.exists() && fs::metadata(&out_png).map(|m| m.len() > 0).unwrap_or(false) {
         return Ok(out_png.to_string_lossy().to_string());
@@ -2270,14 +2266,14 @@ pub(crate) fn render_image_thumb_cached(path: &Path, max_dim: u32) -> Result<Str
         }
     }
 
-    prune_cache(&dir, 400);
+    prune_cache(dir, 400);
     Ok(out_png.to_string_lossy().to_string())
 }
 
 #[tauri::command]
 pub async fn get_image_thumbnail(path: String, max_dim: u32) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        render_image_thumb_cached(Path::new(&path), max_dim)
+        render_image_thumb_cached(&preview_cache_dir()?, Path::new(&path), max_dim)
     })
     .await
     .map_err(|e| e.to_string())?

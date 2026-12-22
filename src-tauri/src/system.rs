@@ -2311,6 +2311,17 @@ pub(crate) fn collect_system_preferences() -> SystemPreferences {
     }
 }
 
+/// A página a abrir no navegador: só uma do próprio projeto serve.
+fn release_page(answered: Option<&str>) -> String {
+    const PROJECT: &str = "https://github.com/andremporto/cascade-files/";
+    // Confere o endereço já resolvido: "%2e%2e" também sobe de pasta.
+    answered
+        .and_then(|url| url::Url::parse(url).ok())
+        .map(String::from)
+        .filter(|url| url.starts_with(PROJECT))
+        .unwrap_or_else(|| format!("{PROJECT}releases/latest"))
+}
+
 #[tauri::command]
 pub async fn get_system_preferences(app: tauri::AppHandle) -> Result<SystemPreferences, String> {
     let prefs = tauri::async_runtime::spawn_blocking(collect_system_preferences)
@@ -2602,13 +2613,12 @@ pub fn spawn_appearance_watcher(_app: tauri::AppHandle) {}
 #[tauri::command]
 pub async fn check_for_updates(force: bool) -> Result<UpdateInfo, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let fallback_url = "https://github.com/andremporto/cascade-files/releases/latest".to_string();
     if is_flatpak() && !force {
         return Ok(UpdateInfo {
             current_version: current_version.clone(),
             latest_version: current_version,
             has_update: false,
-            release_url: fallback_url,
+            release_url: release_page(None),
             release_notes: None,
             skipped_flatpak: true,
         });
@@ -2636,11 +2646,7 @@ pub async fn check_for_updates(force: bool) -> Result<UpdateInfo, String> {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "Release sem tag_name".to_string())?;
         let latest_version = tag.trim_start_matches(['v', 'V']).to_string();
-        let release_url = json
-            .get("html_url")
-            .and_then(|v| v.as_str())
-            .map(String::from)
-            .unwrap_or(fallback_url);
+        let release_url = release_page(json.get("html_url").and_then(|v| v.as_str()));
         let release_notes = json
             .get("body")
             .and_then(|v| v.as_str())
@@ -3240,6 +3246,26 @@ mod tests {
     }
 
     use super::*;
+    use crate::test_dir::TestDir;
+
+    #[test]
+    fn only_pages_of_the_project_are_opened() {
+        let ours = "https://github.com/andremporto/cascade-files/releases/tag/v9.9.9";
+        assert_eq!(release_page(Some(ours)), ours);
+        let latest = "https://github.com/andremporto/cascade-files/releases/latest";
+        for bad in [
+            Some("https://github.com/andremporto/cascade-files/%2e%2e/%2e%2e/evil/x"),
+            None,
+            Some(""),
+            Some("file:///etc/passwd"),
+            Some("javascript:alert(1)"),
+            Some("http://github.com/andremporto/cascade-files/"),
+            Some("https://github.com/andremporto/cascade-files.evil.com/"),
+            Some("https://github.com/andremporto/cascade-files/../../evil/x"),
+        ] {
+            assert_eq!(release_page(bad), latest, "{bad:?}");
+        }
+    }
 
     #[test]
     fn parse_gio_mime_pt_br() {

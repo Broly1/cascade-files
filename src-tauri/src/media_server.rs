@@ -3,8 +3,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 struct MediaRegistry {
     by_id: HashMap<String, PathBuf>,
@@ -20,18 +21,55 @@ struct MediaServer {
 
 static SERVER: OnceLock<Option<MediaServer>> = OnceLock::new();
 
-fn generate_token() -> String {
-    if let Ok(mut f) = File::open("/dev/urandom") {
-        let mut buf = [0u8; 16];
-        if f.read_exact(&mut buf).is_ok() {
-            return buf.iter().map(|b| format!("{b:02x}")).collect();
-        }
+/// O pedido vem do nosso próprio leitor de mídia: a linha e os cabeçalhos são curtos.
+const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+/// Um vídeo pausado segura a conexão, então o limite é folgado.
+const MAX_CLIENTS: usize = 64;
+/// Prazo para o pedido inteiro chegar.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Uma vaga entre as conexões simultâneas, devolvida ao sair de escopo.
+struct ClientSlot(Arc<AtomicUsize>);
+
+impl ClientSlot {
+    fn take(clients: &Arc<AtomicUsize>) -> Option<Self> {
+        clients
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |busy| {
+                (busy < MAX_CLIENTS).then_some(busy + 1)
+            })
+            .ok()
+            .map(|_| Self(Arc::clone(clients)))
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{:016x}{:08x}", nanos as u64, std::process::id())
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Sem aleatoriedade não há token, e sem token não há servidor.
+fn generate_token() -> Option<String> {
+    let mut buf = [0u8; 16];
+    File::open("/dev/urandom").ok()?.read_exact(&mut buf).ok()?;
+    Some(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Lê até um prazo total: um byte de tempos em tempos não segura a vaga.
+struct Deadline {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
 }
 
 fn content_type_for_ext(ext: &str) -> &'static str {
@@ -93,11 +131,13 @@ fn handle_client(
     expected_token: &str,
     registry: &Arc<Mutex<MediaRegistry>>,
 ) {
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    let mut reader = BufReader::new(match stream.try_clone() {
-        Ok(s) => s,
+    let mut reader = match stream.try_clone() {
+        Ok(stream) => {
+            let until = Instant::now() + HEADER_TIMEOUT;
+            BufReader::new(Deadline { stream, until }.take(MAX_REQUEST_BYTES))
+        }
         Err(_) => return,
-    });
+    };
 
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -119,7 +159,9 @@ fn handle_client(
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            break;
+            // Terminou sem a linha vazia: passou do limite, ou a conexão caiu.
+            send_status(&mut stream, "431 Request Header Fields Too Large");
+            return;
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -254,7 +296,7 @@ fn handle_client(
 fn start_server() -> Option<MediaServer> {
     let listener = TcpListener::bind("127.0.0.1:0").ok()?;
     let port = listener.local_addr().ok()?.port();
-    let token = generate_token();
+    let token = generate_token()?;
     let registry = Arc::new(Mutex::new(MediaRegistry {
         by_id: HashMap::new(),
         order: Vec::new(),
@@ -265,11 +307,19 @@ fn start_server() -> Option<MediaServer> {
     std::thread::Builder::new()
         .name("cascade-media-http".into())
         .spawn(move || {
+            let clients = Arc::new(AtomicUsize::new(0));
             for conn in listener.incoming() {
-                let Ok(stream) = conn else { continue };
+                let Ok(mut stream) = conn else { continue };
+                let Some(slot) = ClientSlot::take(&clients) else {
+                    send_status(&mut stream, "503 Service Unavailable");
+                    continue;
+                };
                 let tok = srv_token.clone();
                 let reg = Arc::clone(&srv_reg);
-                std::thread::spawn(move || handle_client(stream, &tok, &reg));
+                std::thread::spawn(move || {
+                    let _slot = slot;
+                    handle_client(stream, &tok, &reg);
+                });
             }
         })
         .ok()?;
@@ -383,5 +433,28 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn an_endless_header_is_cut_off() {
+        let srv = get_server().unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", srv.port)).unwrap();
+        let _ = stream.write_all(b"GET /m/x/1 HTTP/1.1\r\nX: ");
+        // O servidor pode fechar antes do fim: parar de ler é o que se quer.
+        let _ = stream.write_all(&vec![b'a'; MAX_REQUEST_BYTES as usize]);
+        let mut reply = Vec::new();
+        let _ = stream.read_to_end(&mut reply);
+        assert!(reply.is_empty() || reply.starts_with(b"HTTP/1.1 431"));
+    }
+
+    #[test]
+    fn connections_are_limited_and_given_back() {
+        let clients = Arc::new(AtomicUsize::new(0));
+        let mut slots: Vec<_> = (0..MAX_CLIENTS)
+            .map(|_| ClientSlot::take(&clients).unwrap())
+            .collect();
+        assert!(ClientSlot::take(&clients).is_none());
+        slots.pop();
+        assert!(ClientSlot::take(&clients).is_some());
     }
 }

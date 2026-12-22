@@ -8,6 +8,7 @@ mod media_server;
 mod models;
 mod palette;
 mod paths;
+mod preview_cache;
 mod psd_preview;
 mod safe_fs;
 mod system;
@@ -180,6 +181,12 @@ pub fn run() {
             // O escopo "**" não cobre diretórios ocultos como ~/.config.
             app.asset_protocol_scope()
                 .allow_directory(system::folder_icons_dir(), false)?;
+            // As prévias ficam em ~/.cache, e o escopo "**" não inclui pastas ocultas.
+            // Sem isso só as prévias falham: não é motivo para o app não abrir.
+            if let Ok(dir) = preview_cache::preview_cache_dir() {
+                let _ = app.asset_protocol_scope().allow_directory(dir, false);
+            }
+            std::thread::spawn(preview_cache::remove_old_preview_cache);
 
             let saved = load_window_state();
             let (init_w, init_h) = saved

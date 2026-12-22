@@ -1466,8 +1466,13 @@ export default function App() {
   }, [systemPrefsLoaded, systemPrefs.isFlatpak]);
 
   const openUpdateUrl = useCallback((url: string) => {
-    openUrl(url).catch(() => api.openPath(url).catch(() => {}));
-  }, []);
+    // openPath abre qualquer coisa, até file://: só uma página web pode chegar lá.
+    if (!/^https:\/\//i.test(url)) {
+      notify(t("updateLinkRefused"));
+      return;
+    }
+    openUrl(url).catch(() => api.openPath(url).catch(notifyError));
+  }, [notify, notifyError, t]);
 
   const handleManualUpdateCheck = useCallback(async () => {
     if (checkingUpdate) return;
