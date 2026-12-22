@@ -6,10 +6,35 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum UserError {
+    InvalidName,
+    NameTaken,
+    NameTooLong,
+    InvalidPath,
+    InvalidDestination,
+    IntoItself,
+    TransferCancelled,
+    /// Copiado, mas a origem não pôde ser apagada.
+    SourceKept,
+    TrashFailed,
     NotInTrash,
     NoRestoreInfo,
     BadRestoreInfo,
     AmbiguousName,
+    Missing,
+    NoPermission,
+    ReadOnlyDisk,
+    DiskFull,
+    SpecialFile,
+    EjectFailed,
+    NoTerminal,
+    LaunchFailed,
+    BadFormat,
+    NothingSelected,
+    FileeMissing,
+    FileeFailed,
+    ConversionCancelled,
+    UnsupportedImage,
+    RotateFailed,
 }
 
 impl From<UserError> for String {

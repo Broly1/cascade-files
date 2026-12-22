@@ -7,6 +7,7 @@ use crate::models::{
     WindowControlsTheme,
 };
 use crate::paths::{config_file, config_home, home_dir};
+use crate::user_error::UserError;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -322,7 +323,7 @@ pub async fn eject_drive(mount_point: String) -> Result<(), String> {
         if ok(&["mount", "-e"]) || ok(&["mount", "-u"]) {
             Ok(())
         } else {
-            Err("Não foi possível ejetar o dispositivo.".into())
+            Err(UserError::EjectFailed.into())
         }
     })
     .await
@@ -389,7 +390,7 @@ fn spawn_detached(cmd: &str, args: &[&str]) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Falha ao executar {cmd}: {e}"))
+        .map_err(|_| UserError::LaunchFailed.into())
 }
 
 #[tauri::command]
@@ -479,6 +480,10 @@ fn list_open_with_apps_sync(path: String) -> Result<Vec<AppCandidate>, String> {
 
 #[tauri::command]
 pub fn open_path_with(path: String, desktop_id: String) -> Result<(), String> {
+    // O gtk-launch roda solto: sem conferir aqui, um arquivo sumido falharia em silêncio.
+    if fs::symlink_metadata(&path).is_err() {
+        return Err(UserError::Missing.into());
+    }
     let id = desktop_id.trim_end_matches(".desktop");
     spawn_detached("gtk-launch", &[id, &path])
 }
@@ -548,7 +553,7 @@ pub fn open_in_terminal(path: String) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("Nenhum terminal encontrado.".into())
+    Err(UserError::NoTerminal.into())
 }
 
 fn find_filee_bin() -> Option<PathBuf> {

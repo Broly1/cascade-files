@@ -282,10 +282,34 @@ export interface CleanerResult {
 
 /** Erros dos comandos que a interface traduz; ver utils/userError.ts. */
 export type UserErrorCode =
+  | "invalidName"
+  | "nameTaken"
+  | "nameTooLong"
+  | "invalidPath"
+  | "invalidDestination"
+  | "intoItself"
+  | "transferCancelled"
+  | "sourceKept"
+  | "trashFailed"
   | "notInTrash"
   | "noRestoreInfo"
   | "badRestoreInfo"
-  | "ambiguousName";
+  | "ambiguousName"
+  | "missing"
+  | "noPermission"
+  | "readOnlyDisk"
+  | "diskFull"
+  | "specialFile"
+  | "ejectFailed"
+  | "noTerminal"
+  | "launchFailed"
+  | "badFormat"
+  | "nothingSelected"
+  | "fileeMissing"
+  | "fileeFailed"
+  | "conversionCancelled"
+  | "unsupportedImage"
+  | "rotateFailed";
 
 export type WindowControlKind = "minimize" | "maximize" | "close";
 

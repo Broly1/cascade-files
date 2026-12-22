@@ -6,7 +6,7 @@ import { describeUserError } from "../src/utils/userError.ts";
 const { t } = createI18n("pt-BR");
 
 test("um código do backend vira texto no idioma da pessoa", () => {
-  assert.equal(describeUserError("error:notInTrash", t), createI18n("pt-BR").t("errorNotInTrash"));
+  assert.equal(describeUserError("error:nameTaken", t), "Já existe um item com este nome aqui.");
 });
 
 test("o que não é um código conhecido aparece como veio", () => {

@@ -5,7 +5,8 @@ use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -159,7 +160,7 @@ pub(crate) fn sort_entries(entries: &mut [FileEntry]) {
 }
 
 fn read_dir_entries(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
-    let rd = fs::read_dir(dir).map_err(|e| format!("Não foi possível abrir a pasta: {e}"))?;
+    let rd = fs::read_dir(dir).map_err(io_error)?;
     let mut out = Vec::new();
     for item in rd.flatten() {
         if let Ok(e) = entry_from_path(&item.path())
@@ -413,9 +414,27 @@ pub fn read_image_dimensions(path: &Path) -> Option<(u32, u32)> {
     None
 }
 
+/// Traduz as recusas comuns do sistema; as demais passam como vieram.
+fn io_error(error: io::Error) -> String {
+    match error.raw_os_error() {
+        Some(libc::EEXIST) => UserError::NameTaken.into(),
+        Some(libc::ENAMETOOLONG) => UserError::NameTooLong.into(),
+        Some(libc::ENOENT) => UserError::Missing.into(),
+        Some(libc::EACCES | libc::EPERM) => UserError::NoPermission.into(),
+        Some(libc::EROFS) => UserError::ReadOnlyDisk.into(),
+        Some(libc::ENOSPC | libc::EDQUOT) => UserError::DiskFull.into(),
+        _ => error.to_string(),
+    }
+}
+
+/// Já existe algo aqui? Um link quebrado também conta.
+fn is_taken(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
 fn validate_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() || name == "." || name == ".." || name.contains('/') {
-        return Err("Nome inválido.".into());
+        return Err(UserError::InvalidName.into());
     }
     Ok(())
 }
@@ -525,7 +544,7 @@ fn measure_tree(
     visited: &mut HashSet<PathBuf>,
 ) -> Result<(u64, u64), String> {
     if cancel.load(Ordering::Relaxed) {
-        return Err("Operação cancelada.".into());
+        return Err(UserError::TransferCancelled.into());
     }
     let sym = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
     if sym.file_type().is_symlink() {
@@ -574,7 +593,7 @@ where
         if cancel.load(Ordering::Relaxed) {
             drop(writer);
             let _ = fs::remove_file(dst);
-            return Err("Operação cancelada.".into());
+            return Err(UserError::TransferCancelled.into());
         }
         let n = match reader.read(&mut buf) {
             Ok(0) => break,
@@ -582,13 +601,13 @@ where
             Err(e) => {
                 drop(writer);
                 let _ = fs::remove_file(dst);
-                return Err(e.to_string());
+                return Err(io_error(e));
             }
         };
         if let Err(e) = writer.write_all(&buf[..n]) {
             drop(writer);
             let _ = fs::remove_file(dst);
-            return Err(e.to_string());
+            return Err(io_error(e));
         }
         copied = copied.saturating_add(n as u64);
         on_chunk(n as u64);
@@ -612,14 +631,14 @@ fn copy_recursive_inner(
     mut tracker: Option<&mut TransferTracker<'_>>,
 ) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
-        return Err("Operação cancelada.".into());
+        return Err(UserError::TransferCancelled.into());
     }
-    let sym = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+    let sym = fs::symlink_metadata(src).map_err(io_error)?;
     if sym.file_type().is_symlink() {
         #[cfg(unix)]
         {
-            let target = fs::read_link(src).map_err(|e| e.to_string())?;
-            std::os::unix::fs::symlink(&target, dst).map_err(|e| e.to_string())?;
+            let target = fs::read_link(src).map_err(io_error)?;
+            std::os::unix::fs::symlink(&target, dst).map_err(io_error)?;
             if let Some(t) = tracker.as_deref_mut() {
                 t.files_done = t.files_done.saturating_add(1);
                 t.emit(false, false, false);
@@ -632,20 +651,19 @@ fn copy_recursive_inner(
         }
     }
     if sym.is_dir() {
-        let s = fs::canonicalize(src).map_err(|e| e.to_string())?;
-        if let Some(p) = dst.parent() {
-            if let Ok(d) = fs::canonicalize(p) {
-                if d.starts_with(&s) {
-                    return Err("Não é possível copiar uma pasta para dentro dela mesma.".into());
-                }
-            }
+        let s = fs::canonicalize(src).map_err(io_error)?;
+        if let Some(p) = dst.parent()
+            && let Ok(d) = fs::canonicalize(p)
+            && d.starts_with(&s)
+        {
+            return Err(UserError::IntoItself.into());
         }
         if !visited.insert(s.clone()) {
-            return Err("Ciclo de diretórios detectado durante a cópia.".into());
+            return Err(UserError::IntoItself.into());
         }
-        fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-        for item in fs::read_dir(src).map_err(|e| e.to_string())? {
-            let item = item.map_err(|e| e.to_string())?;
+        fs::create_dir_all(dst).map_err(io_error)?;
+        for item in fs::read_dir(src).map_err(io_error)? {
+            let item = item.map_err(io_error)?;
             copy_recursive_inner(
                 &item.path(),
                 &dst.join(item.file_name()),
@@ -682,10 +700,7 @@ pub async fn create_directory(parent_path: String, name: String) -> Result<FileE
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&name)?;
         let p = Path::new(&parent_path).join(&name);
-        if p.exists() {
-            return Err("Já existe um item com esse nome.".into());
-        }
-        fs::create_dir(&p).map_err(|e| e.to_string())?;
+        fs::create_dir(&p).map_err(io_error)?;
         entry_from_path(&p)
     })
     .await
@@ -716,11 +731,11 @@ pub async fn rename_entry(old_path: String, new_name: String) -> Result<FileEntr
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&new_name)?;
         let old = Path::new(&old_path);
-        let target = old.parent().ok_or("Caminho inválido.")?.join(&new_name);
-        if target.exists() {
-            return Err("Já existe um item com esse nome.".into());
+        let target = old.parent().ok_or(UserError::InvalidPath)?.join(&new_name);
+        if is_taken(&target) {
+            return Err(UserError::NameTaken.into());
         }
-        fs::rename(old, &target).map_err(|e| e.to_string())?;
+        fs::rename(old, &target).map_err(io_error)?;
         entry_from_path(&target)
     })
     .await
@@ -734,15 +749,15 @@ pub(crate) fn copy_entries_sync(
 ) -> Result<Vec<FileEntry>, String> {
     let dest = Path::new(&dest_dir);
     if !dest.is_dir() {
-        return Err("Destino inválido.".into());
+        return Err(UserError::InvalidDestination.into());
     }
     let mut validated = Vec::with_capacity(sources.len());
     for s in sources {
         let sp = PathBuf::from(&s);
-        fs::symlink_metadata(&sp).map_err(|e| format!("Origem indisponível ({s}): {e}"))?;
+        fs::symlink_metadata(&sp).map_err(io_error)?;
         let name = sp
             .file_name()
-            .ok_or("Caminho inválido.")?
+            .ok_or(UserError::InvalidPath)?
             .to_string_lossy()
             .to_string();
         validated.push((sp, name));
@@ -824,7 +839,7 @@ pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err("Falha ao mover para a Lixeira.".into())
+            Err(UserError::TrashFailed.into())
         }
     })
     .await
@@ -921,7 +936,7 @@ pub(crate) fn move_entries_sync(
 ) -> Result<Vec<FileEntry>, String> {
     let dest = Path::new(&dest_dir);
     if !dest.is_dir() {
-        return Err("Destino inválido.".into());
+        return Err(UserError::InvalidDestination.into());
     }
     let dest_canon = fs::canonicalize(dest).map_err(|e| e.to_string())?;
     let mut validated = Vec::with_capacity(sources.len());
@@ -935,16 +950,16 @@ pub(crate) fn move_entries_sync(
         {
             continue;
         }
-        let sym = fs::symlink_metadata(&sp).map_err(|e| e.to_string())?;
+        let sym = fs::symlink_metadata(&sp).map_err(io_error)?;
         if sym.is_dir() && !sym.file_type().is_symlink() {
             let src_canon = fs::canonicalize(&sp).map_err(|e| e.to_string())?;
             if dest_canon.starts_with(&src_canon) {
-                return Err("Não é possível mover uma pasta para dentro dela mesma.".into());
+                return Err(UserError::IntoItself.into());
             }
         }
         let name = sp
             .file_name()
-            .ok_or("Caminho inválido.")?
+            .ok_or(UserError::InvalidPath)?
             .to_string_lossy()
             .to_string();
         validated.push((sp, name));
@@ -2137,12 +2152,12 @@ fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = p;
-        Err("Rotação suportada apenas no Linux.".into())
+        Err(UserError::UnsupportedImage.into())
     }
     #[cfg(target_os = "linux")]
     {
         if !p.is_file() {
-            return Err("Arquivo não encontrado.".into());
+            return Err(UserError::Missing.into());
         }
         let ext = ext_of(p).unwrap_or_default();
         if ext == "webp" {
@@ -2177,16 +2192,16 @@ fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
             "bmp" => "bmp",
             "tif" | "tiff" => "tiff",
             "ico" => "ico",
-            _ => return Err("Formato de imagem não suportado para rotação.".into()),
+            _ => return Err(UserError::UnsupportedImage.into()),
         };
-        let pb = gdk_pixbuf::Pixbuf::from_file(p)
-            .map_err(|e| format!("Não foi possível abrir a imagem: {e}"))?;
+        let pb =
+            gdk_pixbuf::Pixbuf::from_file(p).map_err(|_| String::from(UserError::RotateFailed))?;
         let rotated = pb
             .rotate_simple(gdk_pixbuf::PixbufRotation::Counterclockwise)
             .ok_or("Falha ao girar a imagem.")?;
         rotated
             .savev(p, fmt, &[])
-            .map_err(|e| format!("Não foi possível salvar a imagem girada: {e}"))?;
+            .map_err(|_| String::from(UserError::RotateFailed))?;
         entry_from_path(p)
     }
 }

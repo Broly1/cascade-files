@@ -5,17 +5,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/tauri";
 import { I18nProvider, createI18n, resolveLanguage } from "./i18n";
 import { formatBytes } from "./utils/format";
+import { visibleSelection } from "./utils/visibleSelection";
 import { CleanerView } from "./components/CleanerView";
 import { IssuesDialog } from "./components/IssuesDialog";
 import { clearThumbCache } from "./components/FileIcon";
 import { useCleaner } from "./hooks/useCleaner";
 import { useTrash } from "./hooks/useTrash";
-import { visibleSelection } from "./utils/visibleSelection";
 import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
-import { ContextMenu, Dialogs, type ContextMenuItem } from "./components/Overlays";
+import { ContextMenu, Dialogs } from "./components/Overlays";
 import { FolderIconsContext } from "./components/FolderGlyph";
 import { FolderIconDialog } from "./components/FolderIconDialog";
+
 import { PreviewPanel } from "./components/PreviewPanel";
 import { QuickLookModal } from "./components/QuickLookModal";
 import { Sidebar } from "./components/Sidebar";
@@ -55,25 +56,14 @@ import type {
   ViewMode,
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
+import { describeUserError } from "./utils/userError";
+import { isVirtual } from "./utils/isVirtual";
+import { buildMenuActions } from "./utils/menuActions";
 import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
 import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
 import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
 import "./App.css";
-
-const isVirtual = (p: string) => p.startsWith("cascade://");
-
-const FOLDER_PALETTE: { id: string; key: "colorDefault" | "colorBlue" | "colorGreen" | "colorOrange" | "colorRed" | "colorPurple" | "colorYellow" | "colorTeal" | "colorWhite"; color: string | null }[] = [
-  { id: "default", key: "colorDefault", color: null },
-  { id: "blue", key: "colorBlue", color: "#007aff" },
-  { id: "green", key: "colorGreen", color: "#34c759" },
-  { id: "orange", key: "colorOrange", color: "#ff9500" },
-  { id: "red", key: "colorRed", color: "#ff3b30" },
-  { id: "purple", key: "colorPurple", color: "#af52de" },
-  { id: "yellow", key: "colorYellow", color: "#eab308" },
-  { id: "teal", key: "colorTeal", color: "#14b8a6" },
-  { id: "white", key: "colorWhite", color: "#ffffff" },
-];
 
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -258,10 +248,21 @@ export default function App() {
     [],
   );
 
+  const toastTimer = useRef<number | undefined>(undefined);
   const notify = useCallback((msg: string) => {
+    // O relógio do aviso anterior apagaria este antes da hora.
+    window.clearTimeout(toastTimer.current);
     setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 3500);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3500);
   }, []);
+
+  // Por ref: trocar o idioma não pode recriar quem depende disto, como a navegação.
+  const tRef = useRef(t);
+  tRef.current = t;
+  const notifyError = useCallback(
+    (error: unknown) => notify(describeUserError(error, tRef.current)),
+    [notify],
+  );
 
   // ---------- derived ----------
   const activeCol = columns[activeIndex];
@@ -270,7 +271,6 @@ export default function App() {
     () => new Set(clipboard.mode === "cut" ? clipboard.paths : []),
     [clipboard],
   );
-
   const visibleOf = useCallback(
     (col: ColumnData, idx: number) => {
       const q = search.trim().toLowerCase();
@@ -363,7 +363,7 @@ export default function App() {
         });
         setQuickLook(false);
       } catch (e) {
-        notify(String(e));
+        notifyError(e);
       }
     },
     [notify, updateTab],
@@ -423,7 +423,7 @@ export default function App() {
               .concat({ path: entry.path, entries, selected: null, selectedPaths: [] }),
           }));
         } catch (e) {
-          notify(String(e));
+          notifyError(e);
         }
       }
     },
@@ -525,7 +525,7 @@ export default function App() {
           }));
           return;
         } catch (e) {
-          notify(String(e));
+          notifyError(e);
         }
       }
       void navigateTo(targetPath);
@@ -583,7 +583,7 @@ export default function App() {
   const persistTags = useCallback((updater: (prev: TagsStore) => TagsStore) => {
     setTagsStore((prev) => {
       const next = updater(prev);
-      api.saveTagsStore(next).catch((e) => notify(String(e)));
+      api.saveTagsStore(next).catch((e) => notifyError(e));
       return next;
     });
   }, [notify]);
@@ -651,7 +651,7 @@ export default function App() {
           if (color) next[p] = color;
           else delete next[p];
         }
-        api.saveFolderColors(next).catch((e) => notify(String(e)));
+        api.saveFolderColors(next).catch((e) => notifyError(e));
         return next;
       });
     },
@@ -860,13 +860,13 @@ export default function App() {
   // ---------- actions ----------
   const openEntry = (e: FileEntry) => {
     if (e.isDir) void navigateTo(e.path);
-    else api.openPath(e.path).catch((err) => notify(String(err)));
+    else api.openPath(e.path).catch((err) => notifyError(err));
   };
 
   const togglePin = async (path: string) => {
     const next = pinned.includes(path) ? pinned.filter((p) => p !== path) : [...pinned, path];
     setPinned(next);
-    await api.savePinnedPaths(next).catch((e) => notify(String(e)));
+    await api.savePinnedPaths(next).catch((e) => notifyError(e));
   };
 
   const copyEntriesToClipboard = (mode: "copy" | "cut", entries: FileEntry[] = selectedEntries) => {
@@ -874,7 +874,7 @@ export default function App() {
     if (mode === "cut" && inTrash) return;
     const paths = entries.map((e) => e.path);
     setClipboard({ mode, paths });
-    api.setSystemClipboard(paths, mode === "cut").catch((e) => notify(String(e)));
+    api.setSystemClipboard(paths, mode === "cut").catch((e) => notifyError(e));
     notify(t(mode === "cut" ? "cutCount" : "copiedCount", { count: entries.length }));
   };
 
@@ -965,12 +965,12 @@ export default function App() {
       await api.ejectDrive(mp);
       setDrives(await api.listDrives());
     } catch (e) {
-      notify(String(e));
+      notifyError(e);
     }
   };
 
   const openTerminal = (path: string) => {
-    api.openInTerminal(path).catch((e) => notify(String(e)));
+    api.openInTerminal(path).catch((e) => notifyError(e));
   };
 
   // ---------- drag & drop ----------
@@ -1037,10 +1037,11 @@ export default function App() {
         await api.moveEntries(paths, destPath);
         notify(t("itemsMovedToast", { count: paths.length }));
       }
+    } catch (e) {
+      notifyError(e);
+    } finally {
       await reloadColumns();
       api.getDiskSpace(destPath).then(setSpace).catch(() => {});
-    } catch (e) {
-      notify(String(e));
     }
   };
 
@@ -1057,7 +1058,7 @@ export default function App() {
     if (!folders.length) return;
     const next = [...pinned, ...folders];
     setPinned(next);
-    await api.savePinnedPaths(next).catch((e) => notify(String(e)));
+    await api.savePinnedPaths(next).catch((e) => notifyError(e));
     notify(t("pinnedToSidebarToast"));
   };
 
@@ -1072,7 +1073,7 @@ export default function App() {
           await navigator.clipboard.writeText(targetPath);
           notify(t("pathCopiedToast"));
         } catch (e) {
-          notify(String(e));
+          notifyError(e);
         }
       }
     },
@@ -1084,7 +1085,7 @@ export default function App() {
     api
       .analyzeDriveStorage(mountPoint)
       .then((rep) => setStorageReports((prev) => ({ ...prev, [mountPoint]: rep })))
-      .catch((e) => notify(String(e)))
+      .catch((e) => notifyError(e))
       .finally(() => setStorageLoading((prev) => ({ ...prev, [mountPoint]: false })));
   }, [notify]);
 
@@ -1145,7 +1146,7 @@ export default function App() {
       const updated = await api.getFilePreview(preview.entry.path);
       setPreview(updated);
     } catch (e) {
-      notify(String(e));
+      notifyError(e);
     } finally {
       setRotating(false);
     }
@@ -1207,181 +1208,39 @@ export default function App() {
     }
   };
 
-  const menuActions = (): ContextMenuItem[] => {
-    if (!menu) return [];
-    const e = menu.entry;
-    const writable = !isVirtual(menu.columnPath);
-    const trashCol = menu.columnPath === "cascade://trash";
-    const batch = e && selectedEntries.some((s) => s.path === e.path) ? selectedEntries : e ? [e] : [];
-    const paste_: ContextMenuItem = {
-      label: t("paste"),
-      hint: "Ctrl+V",
-      disabled: (!clipboard.paths.length && !osHasFiles) || !writable,
-      run: () => void paste(menu.columnPath),
-    };
-    if (!e) {
-      const list: ContextMenuItem[] = [
-        {
-          label: t("newFolder"),
-          hint: "Ctrl+Shift+N",
-          disabled: !writable,
-          run: () => setDialog({ type: "newFolder", parent: menu.columnPath }),
-        },
-        {
-          label: t("newFile"),
-          disabled: !writable,
-          run: () => setDialog({ type: "newFile", parent: menu.columnPath }),
-        },
-        paste_,
-      ];
-      if (writable) {
-        list.push("sep", {
-          label: t("openInTerminal"),
-          run: () => openTerminal(menu.columnPath),
-        });
-      }
-      if (trashCol) {
-        list.push("sep", {
-          label: t("emptyTrashAction"),
-          danger: true,
-          run: () => setDialog({ type: "confirmEmptyTrash" }),
-        });
-      }
-      return list;
-    }
-
-    if (trashCol) {
-      return [
-        {
-          label:
-            batch.length > 1
-              ? t("restoreCount", { count: batch.length })
-              : t("restoreAction"),
-          run: () => void restoreEntries(batch),
-        },
-        { label: "Quick Look", hint: "Space", run: () => setQuickLook(true) },
-        "sep",
-        {
-          label:
-            batch.length > 1
-              ? t("deletePermanentlyCount", { count: batch.length })
-              : t("deletePermanently"),
-          danger: true,
-          run: () => setDialog({ type: "confirmPermanentDelete", entries: batch }),
-        },
-      ];
-    }
-
-    const list: ContextMenuItem[] = [
-      { label: t("open"), hint: "Enter", run: () => openEntry(e) },
-      { label: t("openWith"), run: () => setDialog({ type: "openWith", entry: e }) },
-      ...(isVirtual(menu.columnPath) || (searchScope === "computer" && search.trim().length >= 2)
-        ? [
-            {
-              label: t("showInFolder"),
-              run: () => void navigateTo(parentOf(e.path)),
-            },
-          ]
-        : []),
-      ...(fileeAvailable && batch.some((x) => !x.isDir)
-        ? [
-            {
-              label: t("convertWithFileeMenu"),
-              run: () =>
-                setDialog({ type: "fileeConvert", entries: batch.filter((x) => !x.isDir) }),
-            },
-          ]
-        : []),
-      { label: "Quick Look", hint: "Space", run: () => setQuickLook(true) },
-    ];
-    if (e.isDir) {
-      list.push(
-        {
-          label: pinned.includes(e.path) ? t("unpin") : t("pinToSidebar"),
-          run: () => void togglePin(e.path),
-        },
-        { label: t("openInTerminal"), run: () => openTerminal(e.path) },
-      );
-    } else if (writable) {
-      list.push({ label: t("openFolderInTerminal"), run: () => openTerminal(menu.columnPath) });
-    }
-    const batchPaths = batch.map((x) => x.path);
-    const dirPaths = batch.filter((x) => x.isDir).map((x) => x.path);
-    if (tagsStore.tags.length) {
-      list.push("sep", {
-        type: "swatches",
-        title: t("sideTags"),
-        items: tagsStore.tags.map((tag) => ({
-          id: tag.id,
-          label: tagLabel(tag),
-          color: tag.color,
-          active: batchPaths.every((p) => (tagsStore.assignments[p] ?? []).includes(tag.id)),
-          onClick: () => toggleEntryTag(batchPaths, tag.id),
-        })),
-      });
-    }
-    if (dirPaths.length) {
-      const currentColor = dirPaths.length === 1 ? (folderColors[dirPaths[0]] ?? null) : null;
-      list.push("sep", {
-        type: "swatches",
-        title: t("folderColorTitle"),
-        items: FOLDER_PALETTE.map((sw) => ({
-          id: sw.id,
-          label: t(sw.key),
-          color: sw.color,
-          active: currentColor === sw.color,
-          onClick: () => setFolderColor(dirPaths, sw.color),
-        })),
-      });
-      list.push({
-        label: t("changeFolderIcon"),
-        run: () => void chooseFolderIcon(dirPaths),
-      });
-      const withIcon = dirPaths.filter((p) => folderIcons[p]);
-      if (withIcon.length) {
-        const icon = folderIcons[withIcon[0]];
-        // Ajustar em lote só faz sentido quando todas usam a mesma imagem.
-        if (withIcon.every((p) => folderIcons[p].image === icon.image)) {
-          list.push({
-            label: t("adjustFolderIcon"),
-            run: () => setDialog({ type: "folderIcon", paths: withIcon, icon }),
-          });
-        }
-        list.push({
-          label: t("removeFolderIcon"),
-          run: () => updateFolderIcons(withIcon, () => undefined),
-        });
-      }
-    }
-    list.push(
-      "sep",
-      {
-        label: t("renameTitleDlg"),
-        hint: "F2",
-        disabled: batch.length !== 1,
-        run: () => setDialog({ type: "rename", entry: e }),
-      },
-      { label: t("copy"), hint: "Ctrl+C", run: () => copyEntriesToClipboard("copy", batch) },
-      { label: t("cut"), hint: "Ctrl+X", run: () => copyEntriesToClipboard("cut", batch) },
-      {
-        label: t("copyPath"),
-        hint: "Ctrl+Shift+C",
-        run: () => void copyPathToClipboard(e.path),
-      },
-      paste_,
-      "sep",
-      {
-        label:
-          batch.length > 1
-            ? t("moveManyToTrash", { count: batch.length })
-            : t("moveToTrash"),
-        hint: "Del",
-        danger: true,
-        run: () => void trashEntries(batch),
-      },
-    );
-    return list;
-  };
+  const menuActions = () =>
+    buildMenuActions({
+      menu,
+      t,
+      tagLabel,
+      selectedEntries,
+      activeCol,
+      clipboard,
+      osHasFiles,
+      searchScope,
+      search,
+      fileeAvailable,
+      pinned,
+      tagsStore,
+      folderColors,
+      trash,
+      setDialog,
+      setQuickLook,
+      paste,
+      openTerminal,
+      restoreEntries,
+      openEntry,
+      navigateTo,
+      togglePin,
+      toggleEntryTag,
+      setFolderColor,
+      folderIcons,
+      chooseFolderIcon,
+      updateFolderIcons,
+      copyEntriesToClipboard,
+      copyPathToClipboard,
+      trashEntries,
+    });
 
   // ---------- effects ----------
   useEffect(() => {
@@ -1658,7 +1517,7 @@ export default function App() {
           }));
         }
       } catch (e) {
-        notify(String(e));
+        notifyError(e);
       }
     })();
   }, [navigateTo, notify, updateActiveTab]);

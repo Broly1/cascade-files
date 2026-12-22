@@ -897,11 +897,35 @@ fn typescript_knows_every_issue_kind() {
 #[test]
 fn typescript_knows_every_user_error() {
     use UserError::*;
-    let all = walk_enum(NotInTrash, |error| match error {
+    let all = walk_enum(InvalidName, |error| match error {
+        InvalidName => Some(NameTaken),
+        NameTaken => Some(NameTooLong),
+        NameTooLong => Some(InvalidPath),
+        InvalidPath => Some(InvalidDestination),
+        InvalidDestination => Some(IntoItself),
+        IntoItself => Some(TransferCancelled),
+        TransferCancelled => Some(SourceKept),
+        SourceKept => Some(TrashFailed),
+        TrashFailed => Some(NotInTrash),
         NotInTrash => Some(NoRestoreInfo),
         NoRestoreInfo => Some(BadRestoreInfo),
         BadRestoreInfo => Some(AmbiguousName),
-        AmbiguousName => None,
+        AmbiguousName => Some(Missing),
+        Missing => Some(NoPermission),
+        NoPermission => Some(ReadOnlyDisk),
+        ReadOnlyDisk => Some(DiskFull),
+        DiskFull => Some(SpecialFile),
+        SpecialFile => Some(EjectFailed),
+        EjectFailed => Some(NoTerminal),
+        NoTerminal => Some(LaunchFailed),
+        LaunchFailed => Some(BadFormat),
+        BadFormat => Some(NothingSelected),
+        NothingSelected => Some(FileeMissing),
+        FileeMissing => Some(FileeFailed),
+        FileeFailed => Some(ConversionCancelled),
+        ConversionCancelled => Some(UnsupportedImage),
+        UnsupportedImage => Some(RotateFailed),
+        RotateFailed => None,
     });
     let known = typescript_union("UserErrorCode");
     let sent: Vec<String> = all.into_iter().map(String::from).collect();
