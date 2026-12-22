@@ -29,7 +29,7 @@
       <li xml:lang="pt-BR">Visualizações em Lista, Grade e Galeria com busca instantânea e Quick Look</li>
       <li>Built-in previews for images, videos, PDFs, and DOCX/ODT documents</li>
       <li xml:lang="pt-BR">Pré-visualização integrada para imagens, vídeos, PDFs e documentos DOCX/ODT</li>
-      <li>Storage Overview and safe one-click system cache cleaner</li>
+      <li>Storage Overview and safe system cache cleaner</li>
       <li xml:lang="pt-BR">Visão geral de armazenamento e limpador seguro de caches do sistema</li>
     </ul>
   </description>
@@ -45,8 +45,8 @@
       <image>https://raw.githubusercontent.com/andremporto/cascade-files/main/docs/media/02-storage-overview.png</image>
     </screenshot>
     <screenshot>
-      <caption>Safe one-click system cache cleaner</caption>
-      <caption xml:lang="pt-BR">Limpador seguro de caches do sistema em um clique</caption>
+      <caption>Safe system cache cleaner</caption>
+      <caption xml:lang="pt-BR">Limpador seguro de caches do sistema</caption>
       <image>https://raw.githubusercontent.com/andremporto/cascade-files/main/docs/media/03-system-cleaner.png</image>
     </screenshot>
     <screenshot>

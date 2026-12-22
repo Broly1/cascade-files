@@ -33,8 +33,9 @@ pub(super) fn root_script(jobs: &[Job]) -> String {
 fn parse_root_output(stdout: &[u8]) -> HashMap<String, (i32, String)> {
     let text = String::from_utf8_lossy(stdout);
     let fields: Vec<&str> = text.split('\0').collect();
-    fields
-        .chunks_exact(3)
+    let (chunks, _) = fields.as_chunks::<3>();
+    chunks
+        .iter()
         .filter_map(|chunk| {
             let code = chunk[1].parse().ok()?;
             Some((chunk[0].to_string(), (code, chunk[2].trim().to_string())))

@@ -1,0 +1,7 @@
+# As actions são fixadas por commit: sem isto, ninguém avisaria de uma correção.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

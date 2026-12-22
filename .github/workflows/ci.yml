@@ -12,12 +12,15 @@ on:
       - "**.md"
       - "docs/**"
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: |
@@ -31,18 +34,18 @@ jobs:
             librsvg2-dev
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
 
@@ -52,5 +55,30 @@ jobs:
       - name: Typecheck and build frontend
         run: npm run build
 
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Lint Rust
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
       - name: Run Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      # Fica fora da suíte porque só o root cria um bind mount.
+      - name: Check that mounted folders are never cleaned
+        run: |
+          root="$(mktemp -d)"
+          mkdir -p "$root/docs" "$root/app/mnt" "$root/Trash/files" "$root/Trash/info"
+          echo thesis > "$root/docs/thesis.txt"
+          touch "$root/app/file"
+          sudo mount --bind "$root/docs" "$root/app/mnt"
+          sudo mount --bind "$root/docs/thesis.txt" "$root/app/file"
+          sudo mount --bind "$root/docs" "$root/Trash/files"
+          # O cargo termina bem mesmo sem achar o teste: exige que um tenha passado.
+          CASCADE_BIND_ROOT="$root" cargo test --manifest-path src-tauri/Cargo.toml --lib -- \
+            --ignored --exact safe_fs::tests::mounts_are_left_alone | tee mounts.log
+          grep -q "1 passed" mounts.log
+          sudo umount "$root/app/mnt" "$root/app/file" "$root/Trash/files"

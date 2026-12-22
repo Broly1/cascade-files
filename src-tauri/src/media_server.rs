@@ -33,12 +33,12 @@ struct ClientSlot(Arc<AtomicUsize>);
 
 impl ClientSlot {
     fn take(clients: &Arc<AtomicUsize>) -> Option<Self> {
-        clients
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |busy| {
-                (busy < MAX_CLIENTS).then_some(busy + 1)
-            })
-            .ok()
-            .map(|_| Self(Arc::clone(clients)))
+        // Conta primeiro e desfaz se passou do limite.
+        if clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
+            clients.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self(Arc::clone(clients)))
     }
 }
 
