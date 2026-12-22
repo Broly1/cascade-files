@@ -1,5 +1,5 @@
 import { HardDrive, Network, PieChart, Pin, Plus, Sparkles, X, Eject } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type HTMLAttributes, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type { DriveInfo, NetworkMount, SidebarPlace, TagDef } from "../types/files";
 import { formatBytes } from "../utils/format";
@@ -28,6 +28,56 @@ interface Props {
   onDropToTag: (tagId: string) => void;
   onNewTag: () => void;
   onDeleteTag: (tagId: string) => void;
+}
+
+interface SideItemProps {
+  label: string;
+  title: string;
+  active: boolean;
+  dropTarget: boolean;
+  icon: ReactNode;
+  onOpen: () => void;
+  /** Eventos de arrastar e soltar. */
+  drop?: HTMLAttributes<HTMLDivElement>;
+  /** O que vai no lugar do nome, quando não é só ele. */
+  content?: ReactNode;
+  badge?: ReactNode;
+  /** Um botão ao lado: fica fora do principal, porque um não pode conter o outro. */
+  action?: ReactNode;
+}
+
+/** Uma linha da barra lateral, que o teclado também alcança. */
+function SideItem({
+  label,
+  title,
+  active,
+  dropTarget,
+  icon,
+  onOpen,
+  drop,
+  content,
+  badge,
+  action,
+}: SideItemProps) {
+  return (
+    <div
+      className={"side-item" + (active ? " active" : "") + (dropTarget ? " drop-target" : "")}
+      title={title}
+      {...drop}
+    >
+      <button
+        type="button"
+        className="side-main"
+        aria-current={active ? "page" : undefined}
+        onClick={onOpen}
+      >
+        {icon}
+        {content ?? <span className="side-label">{label}</span>}
+        {badge}
+      </button>
+      {action}
+    </div>
+  );
 }
 
 export function Sidebar(p: Props) {
@@ -77,26 +127,22 @@ export function Sidebar(p: Props) {
   const item = (
     key: string,
     path: string,
-    icon: React.ReactNode,
+    icon: ReactNode,
     label: string,
-    extra?: React.ReactNode,
+    extra?: { badge?: ReactNode; action?: ReactNode },
     dnd?: ReturnType<typeof dropProps>,
   ) => (
-    <div
+    <SideItem
       key={key}
-      className={
-        "side-item" +
-        (p.activePath === path ? " active" : "") +
-        (dropId === key ? " drop-target" : "")
-      }
-      onClick={() => p.onNavigate(path)}
+      label={label}
       title={path}
-      {...dnd}
-    >
-      {icon}
-      <span className="side-label">{label}</span>
-      {extra}
-    </div>
+      active={p.activePath === path}
+      dropTarget={dropId === key}
+      icon={icon}
+      onOpen={() => p.onNavigate(path)}
+      drop={dnd}
+      {...extra}
+    />
   );
 
   return (
@@ -167,16 +213,19 @@ export function Sidebar(p: Props) {
               }
             />,
             path.split("/").pop() || path,
-            <button
-              className="side-x"
-              title={t("unpin")}
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onUnpin(path);
-              }}
-            >
-              <X size={12} />
-            </button>,
+            {
+              action: (
+                <button
+                  type="button"
+                  className="side-x"
+                  title={t("unpin")}
+                  aria-label={t("unpin")}
+                  onClick={() => p.onUnpin(path)}
+                >
+                  <X size={12} />
+                </button>
+              ),
+            },
             dropProps("pin" + path, (copy, dt, forceMove) =>
               p.onDropOnPath(path, copy, dt, forceMove),
             ),
@@ -189,48 +238,51 @@ export function Sidebar(p: Props) {
         {p.drives.map((d) => {
           const pct = d.totalBytes ? Math.min(100, (d.usedBytes / d.totalBytes) * 100) : 0;
           const key = "drv" + d.mountPoint;
+          const label = driveLabel(d);
           return (
-            <div
+            <SideItem
               key={d.mountPoint}
-              className={
-                "side-item drive" +
-                (p.activePath === d.mountPoint ? " active" : "") +
-                (dropId === key ? " drop-target" : "")
-              }
-              onClick={() => p.onNavigate(d.mountPoint)}
+              label={label}
               title={t("driveTooltip", {
                 device: d.device,
                 avail: formatBytes(d.availBytes, lang),
                 total: formatBytes(d.totalBytes, lang),
               })}
-              {...dropProps(key, (copy, dt, forceMove) =>
+              active={p.activePath === d.mountPoint}
+              dropTarget={dropId === key}
+              icon={
+                <SystemIcon
+                  name={d.removable ? "drive-removable-media" : "drive-harddisk"}
+                  size={16}
+                  fallback={<HardDrive size={15} strokeWidth={1.8} />}
+                />
+              }
+              onOpen={() => p.onNavigate(d.mountPoint)}
+              drop={dropProps(key, (copy, dt, forceMove) =>
                 p.onDropOnPath(d.mountPoint, copy, dt, forceMove),
               )}
-            >
-              <SystemIcon
-                name={d.removable ? "drive-removable-media" : "drive-harddisk"}
-                size={16}
-                fallback={<HardDrive size={15} strokeWidth={1.8} />}
-              />
-              <div className="drive-main">
-                <span className="side-label">{driveLabel(d)}</span>
-                <div className="usage">
-                  <div className="usage-bar" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-              {d.removable && (
-                <button
-                  className="side-x always"
-                  title={t("eject")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onEject(d.mountPoint);
-                  }}
-                >
-                  <Eject size={13} />
-                </button>
-              )}
-            </div>
+              content={
+                <span className="drive-main">
+                  <span className="side-label">{label}</span>
+                  <span className="usage">
+                    <span className="usage-bar" style={{ width: `${pct}%` }} />
+                  </span>
+                </span>
+              }
+              action={
+                d.removable && (
+                  <button
+                    type="button"
+                    className="side-x always"
+                    title={t("eject")}
+                    aria-label={t("eject")}
+                    onClick={() => p.onEject(d.mountPoint)}
+                  >
+                    <Eject size={13} />
+                  </button>
+                )
+              }
+            />
           );
         })}
       </div>
@@ -250,7 +302,7 @@ export function Sidebar(p: Props) {
               fallback={<Network size={15} strokeWidth={1.8} />}
             />,
             n.name,
-            <span className="badge">{n.protocol}</span>,
+            { badge: <span className="badge">{n.protocol}</span> },
             dropProps("net" + n.path, (copy, dt, forceMove) =>
               p.onDropOnPath(n.path, copy, dt, forceMove),
             ),
@@ -277,34 +329,30 @@ export function Sidebar(p: Props) {
           const custom = !DEFAULT_TAG_IDS.has(tag.id);
           const label = tagLabel(tag);
           return (
-            <div
+            <SideItem
               key={tag.id}
-              className={
-                "side-item" +
-                (p.activePath === tagPath ? " active" : "") +
-                (dropId === key ? " drop-target" : "")
-              }
-              onClick={() => p.onSelectTag(tag.id)}
+              label={label}
               title={`${t("tagFallback")}: ${label}`}
-              {...dropProps(key, () => p.onDropToTag(tag.id))}
-            >
-              <span className="side-tag-dot" style={{ background: tag.color }} />
-              <span className="side-label">{label}</span>
-              {count > 0 && <span className="badge">{count}</span>}
-              {custom && (
-                <button
-                  type="button"
-                  className="side-x"
-                  title={t("removeTag")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onDeleteTag(tag.id);
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
+              active={p.activePath === tagPath}
+              dropTarget={dropId === key}
+              icon={<span className="side-tag-dot" style={{ background: tag.color }} />}
+              onOpen={() => p.onSelectTag(tag.id)}
+              drop={dropProps(key, () => p.onDropToTag(tag.id))}
+              badge={count > 0 && <span className="badge">{count}</span>}
+              action={
+                custom && (
+                  <button
+                    type="button"
+                    className="side-x"
+                    title={t("removeTag")}
+                    aria-label={t("removeTag")}
+                    onClick={() => p.onDeleteTag(tag.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                )
+              }
+            />
           );
         })}
       </div>

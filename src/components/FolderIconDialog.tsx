@@ -3,6 +3,7 @@ import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import type { FolderIcon, FolderIconStyle } from "../types/files";
 import { cropRect, fitZoom, FolderArt } from "./FolderGlyph";
+import { ModalDialog } from "./ModalDialog";
 
 const PREVIEW_SIZE = 192;
 const MAX_ZOOM = 4;
@@ -46,6 +47,7 @@ export function FolderIconDialog({
   const { t } = useI18n();
   const [icon, setIcon] = useState(initial);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  const apply = useRef<HTMLButtonElement>(null);
   const isCrop = icon.style === "shape";
   const fit = fitZoom(icon);
 
@@ -62,90 +64,93 @@ export function FolderIconDialog({
   }, [initial.image]);
 
   return (
-    <div className="dlg-backdrop" onMouseDown={onCancel}>
-      <div className="dlg" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>{t("folderIconStyleTitle")}</h3>
-        <div className="icon-styles">
-          {STYLES.map((st) => (
-            <button
-              key={st.id}
-              type="button"
-              className={"icon-style" + (icon.style === st.id ? " active" : "")}
-              aria-pressed={icon.style === st.id}
-              onClick={() => setIcon({ ...icon, style: st.id })}
-            >
-              <FolderArt icon={{ ...icon, style: st.id }} size={44} color={color} />
-              <span>{t(st.key)}</span>
-            </button>
-          ))}
-        </div>
-        <div
-          className={"icon-preview" + (isCrop ? " draggable" : "")}
-          tabIndex={isCrop ? 0 : -1}
-          aria-label={isCrop ? t("iconCropHint") : undefined}
-          onPointerDown={(e) => {
-            if (!isCrop) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { x: e.clientX, y: e.clientY };
-          }}
-          onPointerMove={(e) => {
-            const from = drag.current;
-            if (!from) return;
-            const unit = 24 / PREVIEW_SIZE;
-            const dx = (e.clientX - from.x) * unit;
-            const dy = (e.clientY - from.y) * unit;
-            drag.current = { x: e.clientX, y: e.clientY };
-            setIcon((cur) => pan(cur, dx, dy));
-          }}
-          onPointerUp={() => (drag.current = null)}
-          onPointerCancel={() => (drag.current = null)}
-          onKeyDown={(e) => {
-            const moves: Record<string, [number, number]> = {
-              ArrowLeft: [-KEY_STEP, 0],
-              ArrowRight: [KEY_STEP, 0],
-              ArrowUp: [0, -KEY_STEP],
-              ArrowDown: [0, KEY_STEP],
-            };
-            const move = isCrop ? moves[e.key] : undefined;
-            if (!move) return;
-            e.preventDefault();
-            setIcon((cur) => pan(cur, ...move));
-          }}
-        >
-          <FolderArt icon={icon} size={PREVIEW_SIZE} color={color} ghost />
-        </div>
-        {isCrop && (
-          <>
-            <p className="dlg-desc icon-hint">{t("iconCropHint")}</p>
-            <label className="icon-zoom">
-              <span>{t("iconZoom")}</span>
-              <input
-                type="range"
-                min={fit * 0.6}
-                max={MAX_ZOOM}
-                step={0.01}
-                value={icon.zoom}
-                onChange={(e) => setIcon({ ...icon, zoom: Number(e.target.value) })}
-              />
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => setIcon({ ...icon, zoom: fit, x: 0.5, y: 0.5 })}
-              >
-                {t("iconFit")}
-              </button>
-            </label>
-          </>
-        )}
-        <div className="dlg-actions">
-          <button className="btn" onClick={onCancel}>
-            {t("cancel")}
+    <ModalDialog
+      titleId="folder-icon-title"
+      role="dialog"
+      initialFocus={apply}
+      onClose={onCancel}
+    >
+      <h3 id="folder-icon-title">{t("folderIconStyleTitle")}</h3>
+      <div className="icon-styles">
+        {STYLES.map((st) => (
+          <button
+            key={st.id}
+            type="button"
+            className={"icon-style" + (icon.style === st.id ? " active" : "")}
+            aria-pressed={icon.style === st.id}
+            onClick={() => setIcon({ ...icon, style: st.id })}
+          >
+            <FolderArt icon={{ ...icon, style: st.id }} size={44} color={color} />
+            <span>{t(st.key)}</span>
           </button>
-          <button className="btn primary" autoFocus onClick={() => onSave(icon)}>
-            {t("applyAction")}
-          </button>
-        </div>
+        ))}
       </div>
-    </div>
+      <div
+        className={"icon-preview" + (isCrop ? " draggable" : "")}
+        tabIndex={isCrop ? 0 : -1}
+        aria-label={isCrop ? t("iconCropHint") : undefined}
+        onPointerDown={(e) => {
+          if (!isCrop) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerMove={(e) => {
+          const from = drag.current;
+          if (!from) return;
+          const unit = 24 / PREVIEW_SIZE;
+          const dx = (e.clientX - from.x) * unit;
+          const dy = (e.clientY - from.y) * unit;
+          drag.current = { x: e.clientX, y: e.clientY };
+          setIcon((cur) => pan(cur, dx, dy));
+        }}
+        onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+        onKeyDown={(e) => {
+          const moves: Record<string, [number, number]> = {
+            ArrowLeft: [-KEY_STEP, 0],
+            ArrowRight: [KEY_STEP, 0],
+            ArrowUp: [0, -KEY_STEP],
+            ArrowDown: [0, KEY_STEP],
+          };
+          const move = isCrop ? moves[e.key] : undefined;
+          if (!move) return;
+          e.preventDefault();
+          setIcon((cur) => pan(cur, ...move));
+        }}
+      >
+        <FolderArt icon={icon} size={PREVIEW_SIZE} color={color} ghost />
+      </div>
+      {isCrop && (
+        <>
+          <p className="dlg-desc icon-hint">{t("iconCropHint")}</p>
+          <label className="icon-zoom">
+            <span>{t("iconZoom")}</span>
+            <input
+              type="range"
+              min={fit * 0.6}
+              max={MAX_ZOOM}
+              step={0.01}
+              value={icon.zoom}
+              onChange={(e) => setIcon({ ...icon, zoom: Number(e.target.value) })}
+            />
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setIcon({ ...icon, zoom: fit, x: 0.5, y: 0.5 })}
+            >
+              {t("iconFit")}
+            </button>
+          </label>
+        </>
+      )}
+      <div className="dlg-actions">
+        <button className="btn" onClick={onCancel}>
+          {t("cancel")}
+        </button>
+        <button ref={apply} className="btn primary" onClick={() => onSave(icon)}>
+          {t("applyAction")}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }

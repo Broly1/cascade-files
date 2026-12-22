@@ -7,13 +7,15 @@ import { I18nProvider, createI18n, resolveLanguage } from "./i18n";
 import { formatBytes } from "./utils/format";
 import { visibleSelection } from "./utils/visibleSelection";
 import { CleanerView } from "./components/CleanerView";
-import { IssuesDialog } from "./components/IssuesDialog";
+import { Dialogs } from "./components/Dialogs";
 import { clearThumbCache } from "./components/FileIcon";
+import { IssuesDialog } from "./components/IssuesDialog";
 import { useCleaner } from "./hooks/useCleaner";
+import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useTrash } from "./hooks/useTrash";
 import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
-import { ContextMenu, Dialogs } from "./components/Overlays";
+import { ContextMenu } from "./components/Overlays";
 import { FolderIconsContext } from "./components/FolderGlyph";
 import { FolderIconDialog } from "./components/FolderIconDialog";
 
@@ -59,7 +61,7 @@ import { parentOf, sortEntries } from "./utils/format";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
 import { buildMenuActions } from "./utils/menuActions";
-import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
+import { clampZoom, readStoredZoom } from "./utils/zoom";
 import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
 import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
@@ -620,7 +622,6 @@ export default function App() {
         ...prev,
         tags: [...prev.tags, { id, name, color }],
       }));
-      setDialog(null);
       notify(t("tagCreated", { name }));
     },
     [persistTags, notify, t],
@@ -930,41 +931,37 @@ export default function App() {
     if (entries.length && inTrash) await trash.restore(entries);
   };
 
-  const createItem = async (kind: "folder" | "file", parent: string, name: string) => {
-    const preCol = activeTabRef.current.columns.find((c) => c.path === parent);
-    const preSel = preCol?.selected ?? null;
-    const preSelKey = (preCol?.selectedPaths ?? []).join("\0");
-    try {
-      const created =
-        kind === "folder"
-          ? await api.createDirectory(parent, name)
-          : await api.createFile(parent, name);
-      setDialog(null);
-      await reloadColumns();
-      const ci = activeTabRef.current.columns.findIndex((c) => c.path === parent);
-      if (ci >= 0) {
-        const curCol = activeTabRef.current.columns[ci];
-        if (curCol && curCol.selected === preSel && curCol.selectedPaths.join("\0") === preSelKey) {
-          if (viewMode === "columns") void selectEntry(ci, created);
-          else selectFlatEntry(created);
-        }
-      }
-    } catch (e) {
-      notify(String(e));
-    }
+  /** Recarrega e seleciona a pasta criada, se a pessoa não mexeu na seleção. */
+  const revealCreated = async (created: FileEntry, parent: string, before?: ColumnData) => {
+    await reloadColumns();
+    const { columns: cols } = activeTabRef.current;
+    const ci = cols.findIndex((c) => c.path === parent);
+    if (ci < 0) return;
+    const sameSelection =
+      cols[ci].selected === (before?.selected ?? null) &&
+      cols[ci].selectedPaths.join("\0") === (before?.selectedPaths ?? []).join("\0");
+    if (!sameSelection) return;
+    if (viewMode === "columns") void selectEntry(ci, created);
+    else selectFlatEntry(created);
   };
-  const createFolder = (parent: string, name: string) => void createItem("folder", parent, name);
-  const createFile = (parent: string, name: string) => void createItem("file", parent, name);
 
+  // Estes três terminam assim que o pedido é atendido, para a janela fechar logo;
+  // se falharem, o motivo aparece nela.
+  const createFolder = async (parent: string, name: string) => {
+    const before = activeTabRef.current.columns.find((c) => c.path === parent);
+    const created = await api.createDirectory(parent, name);
+    void revealCreated(created, parent, before);
+  };
+
+  const createFile = async (parent: string, name: string) => {
+    const before = activeTabRef.current.columns.find((c) => c.path === parent);
+    const created = await api.createFile(parent, name);
+    void revealCreated(created, parent, before);
+  };
   const renameEntry = async (entry: FileEntry, name: string) => {
-    try {
-      const renamed = await api.renameEntry(entry.path, name);
-      syncMetadataOnMove(entry.path, renamed.path);
-      setDialog(null);
-      await reloadColumns();
-    } catch (e) {
-      notify(String(e));
-    }
+    const renamed = await api.renameEntry(entry.path, name);
+    syncMetadataOnMove(entry.path, renamed.path);
+    void reloadColumns();
   };
 
   const ejectDrive = async (mp: string) => {
@@ -1666,209 +1663,49 @@ export default function App() {
   }, [selPath, selMod, selSize, cacheBust]);
 
   // ---------- keyboard ----------
-  const onKey = useCallback(
-    (ev: KeyboardEvent) => {
-      const target = ev.target as HTMLElement;
-      const typing =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable;
-      const ctrl = ev.ctrlKey || ev.metaKey;
-
-      if (ev.key === "Escape") {
-        if (quickLook) setQuickLook(false);
-        else if (menu) setMenu(null);
-        else if (dialog) setDialog(null);
-        return;
-      }
-      if (ctrl && ev.key.toLowerCase() === "l") {
-        ev.preventDefault();
-        setPathEditTrigger((n) => n + 1);
-        return;
-      }
-      if (ctrl && ev.shiftKey && ev.key.toLowerCase() === "c") {
-        ev.preventDefault();
-        void copyPathToClipboard(selectedEntry?.path ?? activePath);
-        return;
-      }
-      if (ctrl && ev.key.toLowerCase() === "f") {
-        ev.preventDefault();
-        searchRef.current?.focus();
-        return;
-      }
-      if (typing || dialog) return;
-
-      if (ev.key === "F5" || (ctrl && ev.key.toLowerCase() === "r")) {
-        ev.preventDefault();
-        refreshView();
-        return;
-      }
-      if (ctrl && ev.key.toLowerCase() === "t") {
-        ev.preventDefault();
-        newTab();
-        return;
-      }
-      if (ctrl && ev.key.toLowerCase() === "w") {
-        ev.preventDefault();
-        closeTab(activeTabId);
-        return;
-      }
-      if (ctrl && ev.key === "Tab") {
-        ev.preventDefault();
-        cycleTab(ev.shiftKey ? -1 : 1);
-        return;
-      }
-      if (ctrl && ev.key.toLowerCase() === "a") {
-        ev.preventDefault();
-        if (!activeCol || !activeVisibleList.length) return;
-        const allPaths = activeVisibleList.map((e) => e.path);
-        updateActiveTab((t) => {
-          const nextCols = [...t.columns];
-          const c = nextCols[t.activeIndex];
-          if (c) {
-            nextCols[t.activeIndex] = {
-              ...c,
-              selected: c.selected ?? allPaths[0],
-              selectedPaths: allPaths,
-            };
-          }
-          return { ...t, columns: nextCols };
-        });
-        return;
-      }
-      // Icon zoom, as in Dolphin: Ctrl + / Ctrl - with or without Shift
-      // (Ctrl+Shift+= types "+"), by key or physical key for any layout.
-      if (ctrl && !ev.altKey) {
-        const zoomIn =
-          ev.key === "+" || ev.key === "=" || ev.code === "Equal" || ev.code === "NumpadAdd";
-        const zoomOut =
-          ev.key === "-" || ev.key === "_" || ev.code === "Minus" || ev.code === "NumpadSubtract";
-        const zoomReset = !ev.shiftKey && (ev.key === "0" || ev.code === "Numpad0");
-        if (zoomIn || zoomOut || zoomReset) {
-          ev.preventDefault();
-          setIconScale((z) => (zoomReset ? ZOOM_DEFAULT : clampZoom(z + (zoomIn ? 1 : -1))));
-          return;
-        }
-      }
-      if (ctrl && (ev.key === "1" || ev.key === "2" || ev.key === "3" || ev.key === "4")) {
-        ev.preventDefault();
-        changeViewMode(
-          ev.key === "1"
-            ? "grid"
-            : ev.key === "2"
-              ? "list"
-              : ev.key === "3"
-                ? "columns"
-                : "gallery",
-        );
-      } else if (ctrl && ev.key.toLowerCase() === "h") {
-        ev.preventDefault();
-        setShowHidden((v) => !v);
-      } else if (ctrl && ev.shiftKey && ev.key.toLowerCase() === "n") {
-        ev.preventDefault();
-        if (canWrite) setDialog({ type: "newFolder", parent: activeCol.path });
-      } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "c") {
-        if (window.getSelection()?.toString()) return;
-        ev.preventDefault();
-        copyEntriesToClipboard("copy");
-      } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "x") {
-        if (window.getSelection()?.toString()) return;
-        ev.preventDefault();
-        copyEntriesToClipboard("cut");
-      } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "v") {
-        ev.preventDefault();
-        void paste();
-      } else if (ev.altKey && ev.key === "ArrowLeft") {
-        goBack();
-      } else if (ev.altKey && ev.key === "ArrowRight") {
-        goForward();
-      } else if (ev.key === " ") {
-        ev.preventDefault();
-        if (selectedEntry) setQuickLook((v) => !v);
-      } else if (quickLook && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
-        ev.preventDefault();
-        stepSelection(ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : -1);
-      } else if (viewMode !== "columns" && ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
-        ev.preventDefault();
-        if (!flatEntries.length) return;
-        const horizontal = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
-        if (viewMode === "list" && horizontal) return;
-        const cols =
-          viewMode === "grid" && gridRef.current
-            ? Math.max(1, getComputedStyle(gridRef.current).gridTemplateColumns.split(" ").length)
-            : 1;
-        const step = horizontal
-          ? ev.key === "ArrowRight"
-            ? 1
-            : -1
-          : (ev.key === "ArrowDown" ? 1 : -1) * (viewMode === "grid" ? cols : 1);
-        const cur = flatEntries.findIndex((e) => e.path === activeCol?.selected);
-        const next = cur === -1 ? 0 : Math.max(0, Math.min(flatEntries.length - 1, cur + step));
-        selectFlatEntry(flatEntries[next]);
-      } else if (ev.key === "Backspace" && viewMode !== "columns") {
-        goUp();
-      } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-        ev.preventDefault();
-        if (!activeCol) return;
-        const list = visibleOf(activeCol, activeIndex);
-        if (!list.length) return;
-        const cur = list.findIndex((e) => e.path === activeCol.selected);
-        const next =
-          ev.key === "ArrowDown"
-            ? Math.min(list.length - 1, cur + 1)
-            : Math.max(0, cur === -1 ? 0 : cur - 1);
-        void selectEntry(activeIndex, list[next]);
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        const child = columns[activeIndex + 1];
-        if (selectedEntry?.isDir && child) {
-          updateActiveTab((t) => ({ ...t, activeIndex: activeIndex + 1 }));
-          if (child.entries.length) void selectEntry(activeIndex + 1, child.entries[0]);
-        }
-      } else if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        if (activeIndex > 0) updateActiveTab((t) => ({ ...t, activeIndex: activeIndex - 1 }));
-      } else if (ev.key === "Enter") {
-        if (selectedEntry) openEntry(selectedEntry);
-      } else if (ev.key === "F2") {
-        if (selectedEntry && !inTrash) setDialog({ type: "rename", entry: selectedEntry });
-      } else if (ev.key === "Delete") {
-        if (ev.repeat) return;
-        if (inTrash && selectedEntries.length) {
-          setDialog({ type: "confirmPermanentDelete", entries: selectedEntries });
-        } else {
-          void trashEntries();
-        }
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      quickLook,
-      menu,
-      dialog,
-      tabs,
-      activeTabId,
-      columns,
-      activeIndex,
-      selectedEntry,
-      selectedEntries,
-      activeCol,
-      activeVisibleList,
-      search,
-      clipboard,
-      history,
-      pinned,
-      viewMode,
-      flatEntries,
-      inTrash,
-    ],
-  );
-
-  useEffect(() => {
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onKey]);
+  useKeyboardShortcuts({
+    quickLook,
+    menu,
+    dialog,
+    viewMode,
+    columns,
+    activeIndex,
+    activeCol,
+    activeTabId,
+    activePath,
+    activeVisibleList,
+    flatEntries,
+    selectedEntry,
+    selectedEntries,
+    inTrash,
+    canWrite,
+    searchRef,
+    gridRef,
+    setQuickLook,
+    setMenu,
+    setDialog,
+    setPathEditTrigger,
+    setIconScale,
+    setShowHidden,
+    updateActiveTab,
+    copyPathToClipboard,
+    copyEntriesToClipboard,
+    paste,
+    trashEntries,
+    openEntry,
+    selectEntry,
+    selectFlatEntry,
+    stepSelection,
+    visibleOf,
+    refreshView,
+    newTab,
+    closeTab,
+    cycleTab,
+    changeViewMode,
+    goBack,
+    goForward,
+    goUp,
+  });
 
   return (
     <I18nProvider lang={resolvedLang}>
@@ -1962,7 +1799,10 @@ export default function App() {
           onSelectTag={(tagId) => void navigateTo(`cascade://tag/${tagId}`)}
           onDropToTag={handleDropToTag}
           onNewTag={() => setDialog({ type: "newTag" })}
-          onDeleteTag={deleteCustomTag}
+          onDeleteTag={(id) => {
+            const tag = tagsStore.tags.find((item) => item.id === id);
+            if (tag) setDialog({ type: "confirmDeleteTag", id, name: tagLabel(tag) });
+          }}
         />
         <main className="main">
           {searchScope === "computer" && search.trim().length >= 2 && (
@@ -2192,6 +2032,8 @@ export default function App() {
         onEmptyTrash={() => void trash.empty()}
         onDeletePermanently={(entries) => void trash.deletePermanently(entries)}
         onConvertFilee={convertWithFilee}
+        onDeleteTag={deleteCustomTag}
+        tagNames={tagsStore.tags.map(tagLabel)}
         onCreateTag={createCustomTag}
       />
       {trash.failure && (
@@ -2240,7 +2082,7 @@ export default function App() {
             })}
         </div>
       )}
-      {toast && <div className="toast">{toast}</div>}
+      <div role="status">{toast && <div className="toast">{toast}</div>}</div>
     </div>
         </FolderIconsContext.Provider>
       </SystemIconsProvider>
