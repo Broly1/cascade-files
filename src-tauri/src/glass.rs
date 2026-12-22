@@ -50,7 +50,10 @@ struct Glass {
     queue: EventQueue<QueueState>,
     state: QueueState,
     compositor: WlCompositor,
-    effect: ExtBackgroundEffectSurfaceV1,
+    manager: ExtBackgroundEffectManagerV1,
+    /// The effect and the `wl_surface` it belongs to. GDK only has a surface
+    /// while the window is shown, so this is made on the first apply after that.
+    effect: Option<(*mut c_void, ExtBackgroundEffectSurfaceV1)>,
     enabled: bool,
     radius: i32,
     last: Option<(i32, i32, i32)>,
@@ -127,27 +130,19 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for QueueState {
 }
 
 fn connect(window: &gtk::ApplicationWindow) -> Option<Glass> {
-    let gdk_window = window.window()?;
-    let display = gdk_window.display();
+    // The window may still be hidden, so ask the widget, not its GDK window.
+    let display = window.display();
     if display.type_().name() != "GdkWaylandDisplay" {
         return None; // X11 session: no compositor blur protocol to talk to.
     }
-    let (display_ptr, surface_ptr) = unsafe {
-        (
-            gdk_wayland_display_get_wl_display(display.as_ptr()),
-            gdk_wayland_window_get_wl_surface(gdk_window.as_ptr()),
-        )
-    };
-    if display_ptr.is_null() || surface_ptr.is_null() {
+    let display_ptr = unsafe { gdk_wayland_display_get_wl_display(display.as_ptr()) };
+    if display_ptr.is_null() {
         return None;
     }
-    // Safety: both pointers come from GDK and outlive the window; GDK keeps
+    // Safety: the pointer comes from GDK and outlives the window; GDK keeps
     // ownership of the display, which `from_foreign_display` never closes.
     let backend = unsafe { Backend::from_foreign_display(display_ptr.cast()) };
     let conn = Connection::from_backend(backend);
-    let surface_id =
-        unsafe { ObjectId::from_ptr(WlSurface::interface(), surface_ptr.cast()) }.ok()?;
-    let surface = WlSurface::from_id(&conn, surface_id).ok()?;
 
     let (globals, mut queue) = registry_queue_init::<QueueState>(&conn).ok()?;
     let qh = queue.handle();
@@ -155,13 +150,13 @@ fn connect(window: &gtk::ApplicationWindow) -> Option<Glass> {
     let manager: ExtBackgroundEffectManagerV1 = globals.bind(&qh, 1..=1, ()).ok()?;
     let mut state = QueueState::default();
     queue.roundtrip(&mut state).ok()?; // receive `capabilities`
-    let effect = manager.get_background_effect(&surface, &qh, ());
     Some(Glass {
         conn,
         queue,
         state,
         compositor,
-        effect,
+        manager,
+        effect: None,
         enabled: false,
         radius: 0,
         last: None,
@@ -186,7 +181,42 @@ fn rounded_rects(w: i32, h: i32, r: i32) -> Vec<(i32, i32, i32, i32)> {
 }
 
 impl Glass {
+    /// Makes sure there is an effect on the window's current surface. False
+    /// while the window is hidden: there is nothing to attach it to yet.
+    fn attach(&mut self, window: &gtk::ApplicationWindow) -> bool {
+        let Some(gdk_window) = window.window() else {
+            return false;
+        };
+        let ptr = unsafe { gdk_wayland_window_get_wl_surface(gdk_window.as_ptr()) };
+        if ptr.is_null() {
+            return false;
+        }
+        if self.effect.as_ref().is_some_and(|(p, _)| *p == ptr) {
+            return true;
+        }
+        // Safety: the surface comes from GDK, which keeps it while it is shown.
+        let surface = unsafe { ObjectId::from_ptr(WlSurface::interface(), ptr.cast()) }
+            .ok()
+            .and_then(|id| WlSurface::from_id(&self.conn, id).ok());
+        let Some(surface) = surface else { return false };
+        if let Some((_, old)) = self.effect.take() {
+            old.destroy();
+        }
+        let effect = self
+            .manager
+            .get_background_effect(&surface, &self.queue.handle(), ());
+        self.effect = Some((ptr, effect));
+        self.last = None;
+        true
+    }
+
     fn apply(&mut self, window: &gtk::ApplicationWindow) {
+        if !self.attach(window) {
+            return; // Applied by `refresh` once the window is shown.
+        }
+        let Some((_, effect)) = &self.effect else {
+            return;
+        };
         let (w, h) = window.size();
         let radius = if window.is_maximized() {
             0
@@ -203,14 +233,14 @@ impl Glass {
             for (x, y, rw, rh) in rounded_rects(w, h, radius) {
                 region.add(x, y, rw, rh);
             }
-            self.effect.set_blur_region(Some(&region));
+            effect.set_blur_region(Some(&region));
             region.destroy();
             self.last = Some(key);
         } else {
             if self.last.is_none() {
                 return;
             }
-            self.effect.set_blur_region(None);
+            effect.set_blur_region(None);
             self.last = None;
         }
         let _ = self.conn.flush();
@@ -224,8 +254,6 @@ fn with_glass<R>(
     f: impl FnOnce(&mut Glass, &gtk::ApplicationWindow) -> R,
 ) -> Option<R> {
     let gtk_window = window.gtk_window().ok()?;
-    // Not realized yet (window still hidden): try again on a later call.
-    gtk_window.window()?;
     GLASS.with(|slot| {
         let mut slot = slot.borrow_mut();
         if matches!(*slot, Slot::Uninit) {
@@ -251,9 +279,10 @@ pub fn set(window: &tauri::WebviewWindow, enabled: bool, radius: u32) -> GlassSt
         g.enabled = enabled;
         g.radius = radius.min(64) as i32;
         g.apply(gw);
+        // While hidden the blur is only pending, but it will be there on show.
         GlassStatus {
             supported: g.state.blur_capable,
-            active: g.last.is_some(),
+            active: enabled && g.state.blur_capable,
         }
     })
     .unwrap_or(GlassStatus {
@@ -262,7 +291,8 @@ pub fn set(window: &tauri::WebviewWindow, enabled: bool, radius: u32) -> GlassSt
     })
 }
 
-/// Keeps the blur region in step with the window's size and maximized state.
+/// Keeps the blur region in step with the window's size and maximized state,
+/// and attaches a blur requested while the window was still hidden.
 pub fn refresh(window: &tauri::WebviewWindow) {
     GLASS.with(|slot| {
         if !matches!(*slot.borrow(), Slot::Ready(_)) {

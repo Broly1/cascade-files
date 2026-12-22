@@ -138,6 +138,10 @@ export default function App() {
     paletteDark: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
+  // What the first frame needs; the window stays hidden until all are settled.
+  const [glassSettled, setGlassSettled] = useState(false);
+  const [iconsSettled, setIconsSettled] = useState(false);
+  const [filesSettled, setFilesSettled] = useState(false);
   const [mediaDark, setMediaDark] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -1281,12 +1285,17 @@ export default function App() {
     api.hasFilee().then(setFileeAvailable).catch(() => {});
   }, []);
 
+  // Show the window already in its final look, so it doesn't open solid with
+  // the built-in icons and then switch. The backend shows it anyway if this
+  // takes too long (see lib.rs).
+  const firstFrameReady = systemPrefsLoaded && glassSettled && iconsSettled && filesSettled;
   useEffect(() => {
+    if (!firstFrameReady) return;
     const t = window.setTimeout(() => {
       api.showMainWindow().catch(() => {});
     }, 16);
     return () => window.clearTimeout(t);
-  }, []);
+  }, [firstFrameReady]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
@@ -1356,6 +1365,9 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) delete root.dataset.glass;
+      })
+      .finally(() => {
+        if (!cancelled) setGlassSettled(true);
       });
     return () => {
       cancelled = true;
@@ -1377,14 +1389,20 @@ export default function App() {
       resetThemeFileIcons();
     }
     prevIconTheme.current = systemPrefs.iconTheme;
-    if (!systemIconsActive) return;
+    if (!systemIconsActive) {
+      setIconsSettled(true);
+      return;
+    }
     let cancelled = false;
     api
       .resolveNamedIcons(SYSTEM_ICON_NAMES)
       .then((urls) => {
         if (!cancelled) setSystemIconUrls(urls);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIconsSettled(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -1527,6 +1545,8 @@ export default function App() {
         }
       } catch (e) {
         notifyError(e);
+      } finally {
+        setFilesSettled(true);
       }
     })();
   }, [navigateTo, notify, updateActiveTab]);

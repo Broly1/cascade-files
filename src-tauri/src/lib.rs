@@ -113,7 +113,30 @@ fn reveal_window(win: &tauri::WebviewWindow) {
     {
         return;
     }
+    // Hold back drawing until the page has painted: GTK would otherwise put a
+    // few empty frames on screen first, seen as a blink.
+    #[cfg(target_os = "linux")]
+    {
+        let hidden = win.clone();
+        let _ = win.run_on_main_thread(move || first_frame::hold(&hidden));
+    }
     let _ = win.show();
+    // The blur can only be attached to a shown window; this runs right after it.
+    #[cfg(target_os = "linux")]
+    {
+        let shown = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            glass::refresh(&shown);
+            first_frame::release_when_painted(&shown);
+        });
+        // Never leave the window undrawn if the page is stuck.
+        let late = win.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            let win = late.clone();
+            let _ = late.run_on_main_thread(move || first_frame::release(&win, "timeout"));
+        });
+    }
     let _ = win.set_focus();
     // Evita que eventos iniciais de configure do Wayland sobrescrevam o tamanho salvo.
     std::thread::spawn(|| {
@@ -125,6 +148,79 @@ fn reveal_window(win: &tauri::WebviewWindow) {
 #[tauri::command]
 fn show_main_window(window: tauri::WebviewWindow) {
     reveal_window(&window);
+}
+
+/// Keeps the window from drawing between being shown and the page's first
+/// paint. A Wayland window appears with its first drawn frame, so it opens
+/// complete. Everything here runs on the GTK main thread.
+#[cfg(target_os = "linux")]
+mod first_frame {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    use gtk::glib::{ControlFlow, timeout_add_local};
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static HELD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn hold(win: &tauri::WebviewWindow) {
+        let Ok(window) = win.gtk_window() else { return };
+        window.realize();
+        if let Some(gdk_window) = window.window() {
+            gdk_window.freeze_updates();
+            HELD.set(true);
+        }
+    }
+
+    /// Draws the middle pixel of the window off screen until the page shows up
+    /// in it. Drawing also matters by itself: the web view only starts painting
+    /// once it has been drawn.
+    pub fn release_when_painted(win: &tauri::WebviewWindow) {
+        let win = win.clone();
+        timeout_add_local(Duration::from_millis(8), move || {
+            if !HELD.get() {
+                return ControlFlow::Break;
+            }
+            if has_content(&win).unwrap_or(false) {
+                release(&win, "page");
+                return ControlFlow::Break;
+            }
+            ControlFlow::Continue
+        });
+    }
+
+    fn has_content(win: &tauri::WebviewWindow) -> Option<bool> {
+        let window = win.gtk_window().ok()?;
+        if !window.is_mapped() {
+            return None;
+        }
+        let (width, height) = window.size();
+        let mut pixel = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
+        let context = Context::new(&pixel).ok()?;
+        context.translate(-f64::from(width / 2), -f64::from(height / 2));
+        window.draw(&context);
+        drop(context);
+        pixel.flush();
+        // An unpainted web view leaves the pixel fully transparent.
+        let painted = pixel.data().ok()?.iter().any(|byte| *byte != 0);
+        Some(painted)
+    }
+
+    pub fn release(win: &tauri::WebviewWindow, by: &str) {
+        if !HELD.replace(false) {
+            return;
+        }
+        if cfg!(debug_assertions) || std::env::var_os("CASCADE_DEBUG").is_some() {
+            eprintln!("[window] first frame released by {by}");
+        }
+        let Ok(window) = win.gtk_window() else { return };
+        if let Some(gdk_window) = window.window() {
+            gdk_window.thaw_updates();
+        }
+        window.queue_draw();
+    }
 }
 
 #[derive(Serialize)]
@@ -209,7 +305,7 @@ pub fn run() {
             // Garantia: a janela nunca fica escondida se o frontend demorar.
             let fallback = win.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(Duration::from_millis(1500));
                 reveal_window(&fallback);
             });
 
