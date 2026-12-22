@@ -16,9 +16,10 @@ use std::ffi::c_void;
 use gtk::glib::prelude::*;
 use gtk::prelude::*;
 use wayland_backend::client::{Backend, ObjectId};
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
-use wayland_client::protocol::{wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry,
-    wl_surface::WlSurface};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::{
+    wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry, wl_surface::WlSurface,
+};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1},
@@ -66,26 +67,58 @@ thread_local! {
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for QueueState {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event,
-        _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlCompositor, ()> for QueueState {
-    fn event(_: &mut Self, _: &WlCompositor, _: <WlCompositor as Proxy>::Event, _: &(),
-        _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlCompositor,
+        _: <WlCompositor as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<WlRegion, ()> for QueueState {
-    fn event(_: &mut Self, _: &WlRegion, _: <WlRegion as Proxy>::Event, _: &(),
-        _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegion,
+        _: <WlRegion as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for QueueState {
-    fn event(_: &mut Self, _: &ExtBackgroundEffectSurfaceV1,
-        _: <ExtBackgroundEffectSurfaceV1 as Proxy>::Event, _: &(), _: &Connection,
-        _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ExtBackgroundEffectSurfaceV1,
+        _: <ExtBackgroundEffectSurfaceV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<ExtBackgroundEffectManagerV1, ()> for QueueState {
-    fn event(state: &mut Self, _: &ExtBackgroundEffectManagerV1,
-        event: ext_background_effect_manager_v1::Event, _: &(), _: &Connection,
-        _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        event: ext_background_effect_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
             state.blur_capable = matches!(flags, WEnum::Value(f)
                 if f.contains(ext_background_effect_manager_v1::Capability::Blur));
@@ -155,7 +188,11 @@ fn rounded_rects(w: i32, h: i32, r: i32) -> Vec<(i32, i32, i32, i32)> {
 impl Glass {
     fn apply(&mut self, window: &gtk::ApplicationWindow) {
         let (w, h) = window.size();
-        let radius = if window.is_maximized() { 0 } else { self.radius };
+        let radius = if window.is_maximized() {
+            0
+        } else {
+            self.radius
+        };
         let key = (w, h, radius);
         if self.enabled && self.state.blur_capable {
             if self.last == Some(key) {
@@ -182,8 +219,10 @@ impl Glass {
     }
 }
 
-fn with_glass<R>(window: &tauri::WebviewWindow, f: impl FnOnce(&mut Glass, &gtk::ApplicationWindow) -> R)
-    -> Option<R> {
+fn with_glass<R>(
+    window: &tauri::WebviewWindow,
+    f: impl FnOnce(&mut Glass, &gtk::ApplicationWindow) -> R,
+) -> Option<R> {
     let gtk_window = window.gtk_window().ok()?;
     // Not realized yet (window still hidden): try again on a later call.
     gtk_window.window()?;
@@ -212,9 +251,15 @@ pub fn set(window: &tauri::WebviewWindow, enabled: bool, radius: u32) -> GlassSt
         g.enabled = enabled;
         g.radius = radius.min(64) as i32;
         g.apply(gw);
-        GlassStatus { supported: g.state.blur_capable, active: g.last.is_some() }
+        GlassStatus {
+            supported: g.state.blur_capable,
+            active: g.last.is_some(),
+        }
     })
-    .unwrap_or(GlassStatus { supported: false, active: false })
+    .unwrap_or(GlassStatus {
+        supported: false,
+        active: false,
+    })
 }
 
 /// Keeps the blur region in step with the window's size and maximized state.

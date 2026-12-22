@@ -141,7 +141,6 @@ pub(super) fn remove_shown_as(path: &Path, shown: &Path, read_only: ReadOnly) ->
     run(path, shown, deletion)
 }
 
-
 fn run(path: &Path, shown: &Path, mut deletion: Deletion) -> Deleted {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,

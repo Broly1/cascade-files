@@ -1,9 +1,9 @@
 mod cleaner;
 mod fs_ops;
-mod host;
-mod icons;
 #[cfg(target_os = "linux")]
 mod glass;
+mod host;
+mod icons;
 mod media_server;
 mod models;
 mod palette;
@@ -157,12 +157,18 @@ async fn set_window_glass(
                 s.supported, s.active
             );
         }
-        Ok(GlassStatus { supported: s.supported, active: s.active })
+        Ok(GlassStatus {
+            supported: s.supported,
+            active: s.active,
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (window, enabled, radius);
-        Ok(GlassStatus { supported: false, active: false })
+        Ok(GlassStatus {
+            supported: false,
+            active: false,
+        })
     }
 }
 
@@ -211,10 +217,8 @@ pub fn run() {
                         save_window_state(&win_clone);
                     }
                 }
-                WindowEvent::CloseRequested { .. } => {
-                    if WINDOW_SHOWN.load(Ordering::SeqCst) {
-                        save_window_state(&win_clone);
-                    }
+                WindowEvent::CloseRequested { .. } if WINDOW_SHOWN.load(Ordering::SeqCst) => {
+                    save_window_state(&win_clone);
                 }
                 _ => {}
             });

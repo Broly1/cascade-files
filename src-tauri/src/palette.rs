@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fs_ops::home_dir;
+use crate::paths::home_dir;
 
 /// One light or dark set of theme colors, each as CSS (`#rrggbb` or `rgba()`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -145,7 +145,7 @@ impl Rgba {
                     g: 1.0,
                     b: 1.0,
                     a: 1.0,
-                })
+                });
             }
             "black" => {
                 return Some(Rgba {
@@ -153,7 +153,7 @@ impl Rgba {
                     g: 0.0,
                     b: 0.0,
                     a: 1.0,
-                })
+                });
             }
             "transparent" => {
                 return Some(Rgba {
@@ -161,7 +161,7 @@ impl Rgba {
                     g: 0.0,
                     b: 0.0,
                     a: 0.0,
-                })
+                });
             }
             _ => {}
         }
@@ -813,7 +813,11 @@ fn hex_color(s: &str) -> Option<Rgba> {
     if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
         return None;
     }
-    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
+    let byte = |i: usize| {
+        u8::from_str_radix(&h[i..i + 2], 16)
+            .ok()
+            .map(|v| f64::from(v) / 255.0)
+    };
     Some(Rgba {
         r: byte(0)?,
         g: byte(2)?,
@@ -1163,9 +1167,14 @@ mod tests {
             "(\n    base: \"#CBC5B5FF\",\n    component: (\n        base: \"#E7E1D0FF\",\n    ),\n    divider: \"#22160933\",\n    on: \"#040100FF\",\n)",
         )
         .unwrap();
-        assert_eq!(r.path(&["base"]).and_then(Ron::color).as_deref(), Some("#cbc5b5"));
         assert_eq!(
-            r.path(&["component", "base"]).and_then(Ron::color).as_deref(),
+            r.path(&["base"]).and_then(Ron::color).as_deref(),
+            Some("#cbc5b5")
+        );
+        assert_eq!(
+            r.path(&["component", "base"])
+                .and_then(Ron::color)
+                .as_deref(),
             Some("#e7e1d0")
         );
         assert_eq!(

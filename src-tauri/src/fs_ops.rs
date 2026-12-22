@@ -1,4 +1,5 @@
 use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
+use crate::paths::home_dir;
 use crate::safe_fs::trash::Trash;
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
@@ -21,19 +22,15 @@ fn transfer_registry() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
 
 #[tauri::command]
 pub fn cancel_transfer(id: String) {
-    if let Ok(guard) = transfer_registry().lock() {
-        if let Some(flag) = guard.get(&id) {
-            flag.store(true, Ordering::Relaxed);
-        }
+    if let Ok(guard) = transfer_registry().lock()
+        && let Some(flag) = guard.get(&id)
+    {
+        flag.store(true, Ordering::Relaxed);
     }
 }
 
 pub const RECENT_PATH: &str = "cascade://recent";
 pub const TRASH_PATH: &str = "cascade://trash";
-
-pub fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
-}
 
 fn ext_of(path: &Path) -> Option<String> {
     path.extension().map(|e| e.to_string_lossy().to_lowercase())
@@ -72,9 +69,10 @@ pub fn classify_file(path: &Path, is_dir: bool) -> (String, String) {
         "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" | "aac" => {
             (format!("Áudio {}", ext.to_uppercase()), "audio")
         }
-        "zip" | "tar" | "gz" | "xz" | "7z" | "rar" | "bz2" | "zst" => {
-            (format!("Arquivo compactado {}", ext.to_uppercase()), "archive")
-        }
+        "zip" | "tar" | "gz" | "xz" | "7z" | "rar" | "bz2" | "zst" => (
+            format!("Arquivo compactado {}", ext.to_uppercase()),
+            "archive",
+        ),
         "deb" => ("Pacote Debian".into(), "package"),
         "rpm" => ("Pacote RPM".into(), "package"),
         "flatpak" | "flatpakref" | "flatpakrepo" => ("Pacote Flatpak".into(), "package"),
@@ -116,7 +114,9 @@ fn mime_guess(path: &Path, category: &str) -> String {
         ("psd", _) => "image/vnd.adobe.photoshop".into(),
         ("pdf", _) => "application/pdf".into(),
         ("docx", "odt") => "application/vnd.oasis.opendocument.text".into(),
-        ("docx", _) => "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into(),
+        ("docx", _) => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into()
+        }
         ("text", _) => "text/plain".into(),
         _ => "application/octet-stream".into(),
     }
@@ -162,10 +162,10 @@ fn read_dir_entries(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
     let rd = fs::read_dir(dir).map_err(|e| format!("Não foi possível abrir a pasta: {e}"))?;
     let mut out = Vec::new();
     for item in rd.flatten() {
-        if let Ok(e) = entry_from_path(&item.path()) {
-            if show_hidden || !e.is_hidden {
-                out.push(e);
-            }
+        if let Ok(e) = entry_from_path(&item.path())
+            && (show_hidden || !e.is_hidden)
+        {
+            out.push(e);
         }
     }
     sort_entries(&mut out);
@@ -183,12 +183,16 @@ pub fn parse_xbel_recent(content: &str) -> Vec<(String, Option<i64>)> {
             Some(head[start..end].to_string())
         };
         let Some(href) = attr("href") else { continue };
-        let Ok(url) = url::Url::parse(&href) else { continue };
-        let Ok(path) = url.to_file_path() else { continue };
+        let Ok(url) = url::Url::parse(&href) else {
+            continue;
+        };
+        let Ok(path) = url.to_file_path() else {
+            continue;
+        };
         let ts = attr("modified").and_then(|m| parse_iso_secs(&m));
         out.push((path.to_string_lossy().to_string(), ts));
     }
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|item| std::cmp::Reverse(item.1));
     out
 }
 
@@ -306,7 +310,11 @@ fn preview_sync(path: String) -> Result<FilePreview, String> {
     }
     if entry.category == "docx" {
         let is_odt = entry.extension.as_deref() == Some("odt");
-        let inner = if is_odt { "content.xml" } else { "word/document.xml" };
+        let inner = if is_odt {
+            "content.xml"
+        } else {
+            "word/document.xml"
+        };
         if let Ok(bytes) = read_zip_entry(p, inner, 4 * 1024 * 1024) {
             let xml = String::from_utf8_lossy(&bytes);
             let (blocks, truncated) = if is_odt {
@@ -321,7 +329,8 @@ fn preview_sync(path: String) -> Result<FilePreview, String> {
         }
         return Ok(prev);
     }
-    let try_text = entry.category == "text" || (entry.category == "other" && entry.size < 256 * 1024);
+    let try_text =
+        entry.category == "text" || (entry.category == "other" && entry.size < 256 * 1024);
     if try_text && entry.size > 0 {
         let mut buf = Vec::new();
         if let Ok(f) = fs::File::open(p) {
@@ -417,11 +426,21 @@ pub fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
         return candidate;
     }
     let p = Path::new(file_name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
     let mut n = 1;
     loop {
-        let label = if n == 1 { "cópia".to_string() } else { format!("cópia {n}") };
+        let label = if n == 1 {
+            "cópia".to_string()
+        } else {
+            format!("cópia {n}")
+        };
         let c = dest_dir.join(format!("{stem} ({label}){ext}"));
         if fs::symlink_metadata(&c).is_err() {
             return c;
@@ -462,7 +481,9 @@ impl<'a> TransferTracker<'a> {
             files_total,
             current_file: String::new(),
             started: now,
-            last_emit: now.checked_sub(std::time::Duration::from_millis(200)).unwrap_or(now),
+            last_emit: now
+                .checked_sub(std::time::Duration::from_millis(200))
+                .unwrap_or(now),
         }
     }
 
@@ -498,7 +519,11 @@ impl<'a> TransferTracker<'a> {
     }
 }
 
-fn measure_tree(p: &Path, cancel: &AtomicBool, visited: &mut HashSet<PathBuf>) -> Result<(u64, u64), String> {
+fn measure_tree(
+    p: &Path,
+    cancel: &AtomicBool,
+    visited: &mut HashSet<PathBuf>,
+) -> Result<(u64, u64), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Operação cancelada.".into());
     }
@@ -725,10 +750,10 @@ pub(crate) fn copy_entries_sync(
 
     let id = format!("tr-{}", NEXT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed));
     let cancel = Arc::new(AtomicBool::new(false));
-    if app.is_some() {
-        if let Ok(mut guard) = transfer_registry().lock() {
-            guard.insert(id.clone(), Arc::clone(&cancel));
-        }
+    if app.is_some()
+        && let Ok(mut guard) = transfer_registry().lock()
+    {
+        guard.insert(id.clone(), Arc::clone(&cancel));
     }
 
     let mut total_bytes = 0u64;
@@ -741,13 +766,7 @@ pub(crate) fn copy_entries_sync(
         }
     }
 
-    let mut tracker = TransferTracker::new(
-        app,
-        id.clone(),
-        "copy",
-        total_bytes,
-        total_files,
-    );
+    let mut tracker = TransferTracker::new(app, id.clone(), "copy", total_bytes, total_files);
     tracker.emit(true, false, false);
 
     let mut out = Vec::with_capacity(validated.len());
@@ -755,7 +774,8 @@ pub(crate) fn copy_entries_sync(
     for (sp, name) in validated {
         let target = unique_dest_path(dest, &name);
         let mut visited = HashSet::new();
-        if let Err(e) = copy_recursive_inner(&sp, &target, &mut visited, &cancel, Some(&mut tracker))
+        if let Err(e) =
+            copy_recursive_inner(&sp, &target, &mut visited, &cancel, Some(&mut tracker))
         {
             res = Err(e);
             break;
@@ -771,10 +791,10 @@ pub(crate) fn copy_entries_sync(
 
     let was_cancelled = cancel.load(Ordering::Relaxed);
     tracker.emit(true, true, was_cancelled);
-    if app.is_some() {
-        if let Ok(mut guard) = transfer_registry().lock() {
-            guard.remove(&id);
-        }
+    if app.is_some()
+        && let Ok(mut guard) = transfer_registry().lock()
+    {
+        guard.remove(&id);
     }
 
     res?;
@@ -842,14 +862,14 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3]) {
-                if let Ok(v) = u8::from_str_radix(hex, 16) {
-                    out.push(v);
-                    i += 3;
-                    continue;
-                }
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3])
+            && let Ok(v) = u8::from_str_radix(hex, 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;
@@ -858,7 +878,9 @@ fn percent_decode(s: &str) -> String {
 }
 
 pub fn parse_trashinfo_path(content: &str, home: &Path) -> Option<PathBuf> {
-    let raw = content.lines().find_map(|l| l.trim().strip_prefix("Path="))?;
+    let raw = content
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Path="))?;
     let decoded = percent_decode(raw);
     let p = PathBuf::from(&decoded);
     Some(if p.is_absolute() { p } else { home.join(p) })
@@ -892,7 +914,6 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     move_path_with_progress(src, dst, &cancel, None)
 }
 
-
 pub(crate) fn move_entries_sync(
     sources: Vec<String>,
     dest_dir: String,
@@ -906,7 +927,12 @@ pub(crate) fn move_entries_sync(
     let mut validated = Vec::with_capacity(sources.len());
     for s in sources {
         let sp = PathBuf::from(&s);
-        if sp.parent().and_then(|x| fs::canonicalize(x).ok()).as_deref() == Some(dest_canon.as_path()) {
+        if sp
+            .parent()
+            .and_then(|x| fs::canonicalize(x).ok())
+            .as_deref()
+            == Some(dest_canon.as_path())
+        {
             continue;
         }
         let sym = fs::symlink_metadata(&sp).map_err(|e| e.to_string())?;
@@ -916,16 +942,20 @@ pub(crate) fn move_entries_sync(
                 return Err("Não é possível mover uma pasta para dentro dela mesma.".into());
             }
         }
-        let name = sp.file_name().ok_or("Caminho inválido.")?.to_string_lossy().to_string();
+        let name = sp
+            .file_name()
+            .ok_or("Caminho inválido.")?
+            .to_string_lossy()
+            .to_string();
         validated.push((sp, name));
     }
 
     let id = format!("tr-{}", NEXT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed));
     let cancel = Arc::new(AtomicBool::new(false));
-    if app.is_some() {
-        if let Ok(mut guard) = transfer_registry().lock() {
-            guard.insert(id.clone(), Arc::clone(&cancel));
-        }
+    if app.is_some()
+        && let Ok(mut guard) = transfer_registry().lock()
+    {
+        guard.insert(id.clone(), Arc::clone(&cancel));
     }
 
     let mut total_bytes = 0u64;
@@ -938,13 +968,7 @@ pub(crate) fn move_entries_sync(
         }
     }
 
-    let mut tracker = TransferTracker::new(
-        app,
-        id.clone(),
-        "move",
-        total_bytes,
-        total_files,
-    );
+    let mut tracker = TransferTracker::new(app, id.clone(), "move", total_bytes, total_files);
     tracker.emit(true, false, false);
 
     let mut out = Vec::new();
@@ -966,10 +990,10 @@ pub(crate) fn move_entries_sync(
 
     let was_cancelled = cancel.load(Ordering::Relaxed);
     tracker.emit(true, true, was_cancelled);
-    if app.is_some() {
-        if let Ok(mut guard) = transfer_registry().lock() {
-            guard.remove(&id);
-        }
+    if app.is_some()
+        && let Ok(mut guard) = transfer_registry().lock()
+    {
+        guard.remove(&id);
     }
 
     res?;
@@ -1118,7 +1142,10 @@ pub(crate) fn prune_cache(dir: &Path, keep: usize) {
 }
 
 fn read_pdf_page_count(path: &Path) -> Option<u32> {
-    let out = crate::host::host_command("pdfinfo").arg(path).output().ok()?;
+    let out = crate::host::host_command("pdfinfo")
+        .arg(path)
+        .output()
+        .ok()?;
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .find_map(|l| l.strip_prefix("Pages:"))
@@ -1133,7 +1160,14 @@ fn render_pdf_page_cached(path: &Path, page: u32, max_dim: u32) -> Result<String
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let key = format!("{}|{}|{}|{}|{}", path.display(), mtime, meta.len(), page, max_dim);
+    let key = format!(
+        "{}|{}|{}|{}|{}",
+        path.display(),
+        mtime,
+        meta.len(),
+        page,
+        max_dim
+    );
     let dir = preview_cache_dir();
     let stem = format!("pdf_{}", fnv1a_hex(&key));
     let out_png = dir.join(format!("{stem}.png"));
@@ -1166,9 +1200,11 @@ fn render_pdf_page_cached(path: &Path, page: u32, max_dim: u32) -> Result<String
 pub async fn render_pdf_page(path: String, page: u32, max_dim: u32) -> Result<String, String> {
     let page = page.max(1);
     let max_dim = max_dim.clamp(200, 4000);
-    tauri::async_runtime::spawn_blocking(move || render_pdf_page_cached(Path::new(&path), page, max_dim))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        render_pdf_page_cached(Path::new(&path), page, max_dim)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn render_video_poster_cached(path: &Path) -> Result<String, String> {
@@ -1193,7 +1229,14 @@ fn render_video_poster_cached(path: &Path) -> Result<String, String> {
         }
         cmd.arg("-i")
             .arg(path)
-            .args(["-frames:v", "1", "-vf", "scale='min(900,iw)':-2", "-q:v", "3"])
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(900,iw)':-2",
+                "-q:v",
+                "3",
+            ])
             .arg(&out_jpg);
         cmd.output().map(|o| o.status.success()).unwrap_or(false)
             && fs::metadata(&out_jpg).map(|m| m.len() > 0).unwrap_or(false)
@@ -1222,7 +1265,8 @@ pub fn read_zip_entry(zip_path: &Path, target: &str, max_bytes: usize) -> Result
     let mut f = fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     let tail_len = len.min(65_557) as usize;
-    f.seek(SeekFrom::End(-(tail_len as i64))).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::End(-(tail_len as i64)))
+        .map_err(|e| e.to_string())?;
     let mut tail = vec![0u8; tail_len];
     f.read_exact(&mut tail).map_err(|e| e.to_string())?;
     if tail.len() < 22 {
@@ -1260,14 +1304,16 @@ pub fn read_zip_entry(zip_path: &Path, target: &str, max_bytes: usize) -> Result
             if comp_size > 32 * 1024 * 1024 {
                 return Err("Entrada ZIP grande demais.".into());
             }
-            f.seek(SeekFrom::Start(local_off)).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start(local_off))
+                .map_err(|e| e.to_string())?;
             let mut lh = [0u8; 30];
             f.read_exact(&mut lh).map_err(|e| e.to_string())?;
             if lh[0..4] != [0x50, 0x4b, 0x03, 0x04] {
                 return Err(bad());
             }
             let skip = le16(&lh, 26) + le16(&lh, 28);
-            f.seek(SeekFrom::Current(skip as i64)).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Current(skip as i64))
+                .map_err(|e| e.to_string())?;
             let mut data = vec![0u8; comp_size as usize];
             f.read_exact(&mut data).map_err(|e| e.to_string())?;
             return match method {
@@ -1407,7 +1453,10 @@ pub fn parse_docx_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
                     rc = rgt + 1;
                     continue;
                 }
-                let rend = inner[rgt..].find("</w:tr>").map(|e| e + rgt).unwrap_or(inner.len());
+                let rend = inner[rgt..]
+                    .find("</w:tr>")
+                    .map(|e| e + rgt)
+                    .unwrap_or(inner.len());
                 let row_xml = &inner[rgt + 1..rend];
                 let mut cells = Vec::new();
                 let mut cc = 0;
@@ -1416,13 +1465,19 @@ pub fn parse_docx_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
                         cc = cgt + 1;
                         continue;
                     }
-                    let cend = row_xml[cgt..].find("</w:tc>").map(|e| e + cgt).unwrap_or(row_xml.len());
+                    let cend = row_xml[cgt..]
+                        .find("</w:tc>")
+                        .map(|e| e + cgt)
+                        .unwrap_or(row_xml.len());
                     let cell_xml = &row_xml[cgt + 1..cend];
                     let mut parts = Vec::new();
                     let mut pc = 0;
                     while let Some((_, pn, pgt)) = next_tag(cell_xml, pc) {
                         if pn == "w:p" {
-                            let pend = cell_xml[pgt..].find("</w:p>").map(|e| e + pgt).unwrap_or(cell_xml.len());
+                            let pend = cell_xml[pgt..]
+                                .find("</w:p>")
+                                .map(|e| e + pgt)
+                                .unwrap_or(cell_xml.len());
                             let t = docx_paragraph_text(&cell_xml[pgt + 1..pend]);
                             if !t.is_empty() {
                                 parts.push(t);
@@ -1443,7 +1498,12 @@ pub fn parse_docx_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
             if rows.is_empty() {
                 continue;
             }
-            DocBlock { kind: "table".into(), level: None, text: None, rows: Some(rows) }
+            DocBlock {
+                kind: "table".into(),
+                level: None,
+                text: None,
+                rows: Some(rows),
+            }
         } else {
             let text = docx_paragraph_text(inner);
             if text.is_empty() {
@@ -1473,11 +1533,26 @@ pub fn parse_docx_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
                 } else {
                     digits.unwrap_or(1).clamp(1, 6)
                 };
-                DocBlock { kind: "heading".into(), level: Some(level), text: Some(text), rows: None }
+                DocBlock {
+                    kind: "heading".into(),
+                    level: Some(level),
+                    text: Some(text),
+                    rows: None,
+                }
             } else if inner.contains("<w:numPr") {
-                DocBlock { kind: "list".into(), level: None, text: Some(text), rows: None }
+                DocBlock {
+                    kind: "list".into(),
+                    level: None,
+                    text: Some(text),
+                    rows: None,
+                }
             } else {
-                DocBlock { kind: "paragraph".into(), level: None, text: Some(text), rows: None }
+                DocBlock {
+                    kind: "paragraph".into(),
+                    level: None,
+                    text: Some(text),
+                    rows: None,
+                }
             }
         };
 
@@ -1497,9 +1572,8 @@ fn strip_odt_tags(s: &str) -> String {
         out.push_str(&rest[..i]);
         let Some(gt) = rest[i..].find('>') else { break };
         let tag = &rest[i + 1..i + gt];
-        if tag.starts_with("text:s") && !tag.starts_with("text:span") {
-            out.push(' ');
-        } else if tag.starts_with("text:tab") {
+        let space = tag.starts_with("text:s") && !tag.starts_with("text:span");
+        if space || tag.starts_with("text:tab") {
             out.push(' ');
         } else if tag.starts_with("text:line-break") {
             out.push('\n');
@@ -1543,9 +1617,19 @@ pub fn parse_odt_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
                 .and_then(|v| v.parse::<u8>().ok())
                 .unwrap_or(1)
                 .clamp(1, 6);
-            DocBlock { kind: "heading".into(), level: Some(level), text: Some(text), rows: None }
+            DocBlock {
+                kind: "heading".into(),
+                level: Some(level),
+                text: Some(text),
+                rows: None,
+            }
         } else {
-            DocBlock { kind: "paragraph".into(), level: None, text: Some(text), rows: None }
+            DocBlock {
+                kind: "paragraph".into(),
+                level: None,
+                text: Some(text),
+                rows: None,
+            }
         });
     }
     (blocks, truncated)
@@ -1634,13 +1718,16 @@ mod tests {
             Some(PathBuf::from("/home/u/Área de trabalho/a.txt"))
         );
         let rel = "[Trash Info]\nPath=docs/b.txt\n";
-        assert_eq!(parse_trashinfo_path(rel, home), Some(PathBuf::from("/home/u/docs/b.txt")));
+        assert_eq!(
+            parse_trashinfo_path(rel, home),
+            Some(PathBuf::from("/home/u/docs/b.txt"))
+        );
     }
 
     #[test]
     fn docx_zip_and_xml_preview() {
-        use flate2::write::DeflateEncoder;
         use flate2::Compression;
+        use flate2::write::DeflateEncoder;
         use std::io::Write;
 
         let xml = r#"<?xml version="1.0"?><w:document><w:body>
@@ -1710,9 +1797,9 @@ mod tests {
         let _ = fs::remove_dir_all(&d2);
         fs::create_dir_all(&d1).unwrap();
         fs::create_dir_all(&d2).unwrap();
-        assert_eq!(same_filesystem_sync(&d1, &d2).unwrap(), true);
+        assert!(same_filesystem_sync(&d1, &d2).unwrap());
         if Path::new("/proc").exists() {
-            assert_eq!(same_filesystem_sync(Path::new("/"), Path::new("/proc")).unwrap(), false);
+            assert!(!same_filesystem_sync(Path::new("/"), Path::new("/proc")).unwrap());
         }
         let _ = fs::remove_dir_all(&d1);
         let _ = fs::remove_dir_all(&d2);
@@ -1763,22 +1850,26 @@ mod tests {
         fs::write(&existing, "hello").unwrap();
         fs::create_dir_all(&dest_dir).unwrap();
 
-        assert!(copy_entries_sync(
-            vec![existing.to_string_lossy().to_string()],
-            d.join("no-such-dest").to_string_lossy().to_string(),
-            None,
-        )
-        .is_err());
+        assert!(
+            copy_entries_sync(
+                vec![existing.to_string_lossy().to_string()],
+                d.join("no-such-dest").to_string_lossy().to_string(),
+                None,
+            )
+            .is_err()
+        );
 
-        assert!(copy_entries_sync(
-            vec![
-                existing.to_string_lossy().to_string(),
-                missing.to_string_lossy().to_string(),
-            ],
-            dest_dir.to_string_lossy().to_string(),
-            None,
-        )
-        .is_err());
+        assert!(
+            copy_entries_sync(
+                vec![
+                    existing.to_string_lossy().to_string(),
+                    missing.to_string_lossy().to_string(),
+                ],
+                dest_dir.to_string_lossy().to_string(),
+                None,
+            )
+            .is_err()
+        );
         assert!(!dest_dir.join("ok.txt").exists());
         let _ = fs::remove_dir_all(&d);
     }
@@ -1809,14 +1900,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(copied.len(), 2);
-        assert!(fs::symlink_metadata(dest.join("valid-link"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert!(fs::symlink_metadata(dest.join("broken-link"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(dest.join("valid-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            fs::symlink_metadata(dest.join("broken-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
 
         // Second copy of broken symlink must collide cleanly into "(cópia)" instead of EEXIST
         copy_entries_sync(
@@ -1825,10 +1920,12 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(fs::symlink_metadata(dest.join("broken-link (cópia)"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(dest.join("broken-link (cópia)"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1855,12 +1952,14 @@ mod tests {
         );
 
         // Copying folder into itself / its child must fail
-        assert!(copy_entries_sync(
-            vec![folder.to_string_lossy().to_string()],
-            nested.to_string_lossy().to_string(),
-            None,
-        )
-        .is_err());
+        assert!(
+            copy_entries_sync(
+                vec![folder.to_string_lossy().to_string()],
+                nested.to_string_lossy().to_string(),
+                None,
+            )
+            .is_err()
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1928,7 +2027,10 @@ mod tests {
             cancel.store(true, Ordering::Relaxed);
         });
         assert!(res.is_err());
-        assert!(!dst.exists(), "partial destination file should be removed on cancel");
+        assert!(
+            !dst.exists(),
+            "partial destination file should be removed on cancel"
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1993,10 +2095,10 @@ fn search_filesystem_sync(
             let is_symlink = sym.file_type().is_symlink();
             let is_dir = !is_symlink && sym.is_dir();
 
-            if name.to_lowercase().contains(&q) {
-                if let Ok(entry) = entry_from_path(&p) {
-                    results.push(entry);
-                }
+            if name.to_lowercase().contains(&q)
+                && let Ok(entry) = entry_from_path(&p)
+            {
+                results.push(entry);
             }
             if is_dir {
                 let s = p.to_string_lossy();
@@ -2020,7 +2122,12 @@ pub async fn search_filesystem(
 ) -> Result<Vec<FileEntry>, String> {
     let limit = max_results.unwrap_or(200).min(500);
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(search_filesystem_sync(Path::new(&root), &query, show_hidden, limit))
+        Ok(search_filesystem_sync(
+            Path::new(&root),
+            &query,
+            show_hidden,
+            limit,
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2103,7 +2210,13 @@ pub(crate) fn render_image_thumb_cached(path: &Path, max_dim: u32) -> Result<Str
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let max_dim = max_dim.clamp(32, 256);
-    let key = format!("thumb|{}|{}|{}|{}", path.display(), mtime, meta.len(), max_dim);
+    let key = format!(
+        "thumb|{}|{}|{}|{}",
+        path.display(),
+        mtime,
+        meta.len(),
+        max_dim
+    );
     let dir = preview_cache_dir();
     let out_png = dir.join(format!("thumb_{}.png", fnv1a_hex(&key)));
     if out_png.exists() && fs::metadata(&out_png).map(|m| m.len() > 0).unwrap_or(false) {
@@ -2148,7 +2261,9 @@ pub(crate) fn render_image_thumb_cached(path: &Path, max_dim: u32) -> Result<Str
 
 #[tauri::command]
 pub async fn get_image_thumbnail(path: String, max_dim: u32) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || render_image_thumb_cached(Path::new(&path), max_dim))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        render_image_thumb_cached(Path::new(&path), max_dim)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

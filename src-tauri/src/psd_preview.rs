@@ -1,6 +1,6 @@
 use crate::fs_ops::{fnv1a_hex, preview_cache_dir, prune_cache};
-use flate2::write::ZlibEncoder;
 use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -31,7 +31,9 @@ fn decode_packbits(src: &[u8], expected: usize) -> Vec<u8> {
         let n = src[i];
         i += 1;
         if n < 128 {
-            let count = (n as usize + 1).min(src.len().saturating_sub(i)).min(expected - out.len());
+            let count = (n as usize + 1)
+                .min(src.len().saturating_sub(i))
+                .min(expected - out.len());
             out.extend_from_slice(&src[i..i + count]);
             i += n as usize + 1;
         } else if n > 128 {
@@ -113,12 +115,11 @@ fn downscale_rgba(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> (u32, u32, Vec<u
     let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
     for dy in 0..dh {
         let y0 = (dy as u64 * h as u64 / dh as u64) as usize;
-        let y1 = (((dy + 1) as u64 * h as u64 + dh as u64 - 1) / dh as u64)
-            .min(h as u64) as usize;
+        let y1 = (((dy + 1) as u64 * h as u64 + dh as u64 - 1) / dh as u64).min(h as u64) as usize;
         for dx in 0..dw {
             let x0 = (dx as u64 * w as u64 / dw as u64) as usize;
-            let x1 = (((dx + 1) as u64 * w as u64 + dw as u64 - 1) / dw as u64)
-                .min(w as u64) as usize;
+            let x1 =
+                (((dx + 1) as u64 * w as u64 + dw as u64 - 1) / dw as u64).min(w as u64) as usize;
             let mut sum = [0u64; 4];
             let mut count = 0u64;
             for sy in y0..y1.max(y0 + 1) {
@@ -272,9 +273,21 @@ fn decode_composite_rgba(
             let has_alpha = need_ch >= 5;
             for i in 0..px_count {
                 let c = planes[0][i] as u32;
-                let m = if need_ch > 1 { planes[1][i] as u32 } else { 255 };
-                let y = if need_ch > 2 { planes[2][i] as u32 } else { 255 };
-                let k = if need_ch > 3 { planes[3][i] as u32 } else { 255 };
+                let m = if need_ch > 1 {
+                    planes[1][i] as u32
+                } else {
+                    255
+                };
+                let y = if need_ch > 2 {
+                    planes[2][i] as u32
+                } else {
+                    255
+                };
+                let k = if need_ch > 3 {
+                    planes[3][i] as u32
+                } else {
+                    255
+                };
                 let a = if has_alpha { planes[4][i] } else { 255 };
                 let dst = i * 4;
                 rgba[dst] = ((c * k) / 255) as u8;
@@ -328,7 +341,8 @@ pub fn render_psd_preview_cached(path: &Path, max_dim: u32) -> Result<(String, u
     }
 
     let cm_len = read_u32_be(&mut f)? as i64;
-    f.seek(SeekFrom::Current(cm_len)).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Current(cm_len))
+        .map_err(|e| e.to_string())?;
 
     let ir_len = read_u32_be(&mut f)? as u64;
     let ir_start = f.stream_position().map_err(|e| e.to_string())?;
@@ -371,9 +385,11 @@ pub fn render_psd_preview_cached(path: &Path, max_dim: u32) -> Result<(String, u
     } else {
         read_u32_be(&mut f)? as i64
     };
-    f.seek(SeekFrom::Current(lm_len)).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Current(lm_len))
+        .map_err(|e| e.to_string())?;
 
-    if let Ok(rgba) = decode_composite_rgba(&mut f, ver, channels, width, height, depth, color_mode) {
+    if let Ok(rgba) = decode_composite_rgba(&mut f, ver, channels, width, height, depth, color_mode)
+    {
         let (dw, dh, scaled) = downscale_rgba(&rgba, width, height, max_dim);
         let png = encode_rgba_png(dw, dh, &scaled)?;
         fs::write(&out_png, png).map_err(|e| e.to_string())?;
@@ -424,14 +440,14 @@ mod tests {
         buf.extend_from_slice(&1u16.to_be_bytes()); // RLE compression
 
         let rows: [[u8; 4]; 8] = [
-            [255, 255, 10, 20], // R row 0 (transparent white-matted + opaque blue)
-            [255, 10, 20, 30],  // R row 1
-            [255, 255, 30, 40], // G row 0
-            [255, 40, 50, 60],  // G row 1
+            [255, 255, 10, 20],   // R row 0 (transparent white-matted + opaque blue)
+            [255, 10, 20, 30],    // R row 1
+            [255, 255, 30, 40],   // G row 0
+            [255, 40, 50, 60],    // G row 1
             [255, 255, 200, 210], // B row 0
             [255, 220, 230, 240], // B row 1
-            [0, 0, 255, 255],   // A row 0
-            [0, 255, 255, 255], // A row 1
+            [0, 0, 255, 255],     // A row 0
+            [0, 255, 255, 255],   // A row 1
         ];
         let encoded: Vec<Vec<u8>> = rows.iter().map(|r| packbits_literal(r)).collect();
         for r in &encoded {
@@ -446,7 +462,10 @@ mod tests {
         assert_eq!((w, h), (4, 2));
         let png_bytes = fs::read(&png_path).unwrap();
         assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert_eq!(crate::fs_ops::read_image_dimensions(Path::new(&png_path)), Some((4, 2)));
+        assert_eq!(
+            crate::fs_ops::read_image_dimensions(Path::new(&png_path)),
+            Some((4, 2))
+        );
 
         let _ = fs::remove_file(&png_path);
         let _ = fs::remove_dir_all(&d);

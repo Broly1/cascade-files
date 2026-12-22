@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::fs_ops::home_dir;
+use crate::paths::home_dir;
 
 /// `[Icons] Theme=` from kdeglobals.
 fn parse_kde_icon_theme(content: &str) -> Option<String> {
@@ -20,12 +20,11 @@ fn parse_kde_icon_theme(content: &str) -> Option<String> {
             section = line[1..line.len() - 1].to_ascii_lowercase();
             continue;
         }
-        if section == "icons" {
-            if let Some((k, v)) = line.split_once('=') {
-                if k.trim() == "Theme" {
-                    return clean_theme_name(v);
-                }
-            }
+        if section == "icons"
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "Theme"
+        {
+            return clean_theme_name(v);
         }
     }
     None
@@ -40,12 +39,11 @@ fn parse_lxqt_icon_theme(content: &str) -> Option<String> {
             section = line[1..line.len() - 1].to_ascii_lowercase();
             continue;
         }
-        if section == "general" {
-            if let Some((k, v)) = line.split_once('=') {
-                if k.trim() == "icon_theme" {
-                    return clean_theme_name(v);
-                }
-            }
+        if section == "general"
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "icon_theme"
+        {
+            return clean_theme_name(v);
         }
     }
     None
@@ -55,7 +53,9 @@ fn parse_lxqt_icon_theme(content: &str) -> Option<String> {
 fn parse_gtk_settings_icon_theme(content: &str) -> Option<String> {
     content.lines().find_map(|line| {
         let (k, v) = line.split_once('=')?;
-        (k.trim() == "gtk-icon-theme-name").then(|| clean_theme_name(v)).flatten()
+        (k.trim() == "gtk-icon-theme-name")
+            .then(|| clean_theme_name(v))
+            .flatten()
     })
 }
 
@@ -97,7 +97,11 @@ fn icon_theme_bases() -> Vec<PathBuf> {
             .filter(|d| !d.is_empty())
             .map(|d| Path::new(d).join("icons")),
     );
-    for extra in ["/usr/share/icons", "/run/host/share/icons", "/run/host/usr/share/icons"] {
+    for extra in [
+        "/usr/share/icons",
+        "/run/host/share/icons",
+        "/run/host/usr/share/icons",
+    ] {
         bases.push(PathBuf::from(extra));
     }
     bases.dedup();
@@ -150,9 +154,11 @@ pub fn detect_icon_theme() -> Option<String> {
                 read(home.join(".config/cosmic/com.system76.CosmicTk/v1/icon_theme"))
                     .as_deref()
                     .and_then(clean_theme_name),
-                read(PathBuf::from("/usr/share/cosmic/com.system76.CosmicTk/v1/icon_theme"))
-                    .as_deref()
-                    .and_then(clean_theme_name),
+                read(PathBuf::from(
+                    "/usr/share/cosmic/com.system76.CosmicTk/v1/icon_theme",
+                ))
+                .as_deref()
+                .and_then(clean_theme_name),
                 Some("Cosmic".into()), // COSMIC's built-in default
             ],
             "kde" => vec![
@@ -200,10 +206,10 @@ mod gtk_side {
     static SEARCH_PATHS: Once = Once::new();
 
     fn clear_named_cache() {
-        if let Some(cache) = NAMED_ICON_CACHE.get() {
-            if let Ok(mut g) = cache.lock() {
-                g.clear();
-            }
+        if let Some(cache) = NAMED_ICON_CACHE.get()
+            && let Ok(mut g) = cache.lock()
+        {
+            g.clear();
         }
     }
 
@@ -214,7 +220,9 @@ mod gtk_side {
             if !crate::host::is_flatpak() {
                 return;
             }
-            let Some(theme) = gtk::IconTheme::default() else { return };
+            let Some(theme) = gtk::IconTheme::default() else {
+                return;
+            };
             let home = home_dir();
             for base in [
                 PathBuf::from("/run/host/share/icons"),
@@ -240,11 +248,15 @@ mod gtk_side {
         let Some(name) = name else { return };
         let _ = app.run_on_main_thread(move || {
             ensure_search_paths();
-            let Some(settings) = gtk::Settings::default() else { return };
+            let Some(settings) = gtk::Settings::default() else {
+                return;
+            };
             if settings.gtk_icon_theme_name().as_deref() != Some(name.as_str()) {
                 settings.set_gtk_icon_theme_name(Some(&name));
             }
-            let Ok(mut loaded) = LOADED_THEME.lock() else { return };
+            let Ok(mut loaded) = LOADED_THEME.lock() else {
+                return;
+            };
             if loaded.as_deref() != Some(name.as_str()) {
                 crate::system::clear_mime_icon_cache();
                 clear_named_cache();
@@ -284,7 +296,9 @@ mod gtk_side {
         ensure_search_paths();
         let cache = NAMED_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let mut out = HashMap::new();
-        let Some(theme) = gtk::IconTheme::default() else { return out };
+        let Some(theme) = gtk::IconTheme::default() else {
+            return out;
+        };
         let mut guard = match cache.lock() {
             Ok(g) => g,
             Err(_) => return out,
@@ -327,7 +341,11 @@ pub async fn resolve_named_icons(
     app: tauri::AppHandle,
     names: Vec<String>,
 ) -> Result<HashMap<String, String>, String> {
-    let names: Vec<String> = names.into_iter().filter(|n| valid_icon_name(n)).take(64).collect();
+    let names: Vec<String> = names
+        .into_iter()
+        .filter(|n| valid_icon_name(n))
+        .take(64)
+        .collect();
     #[cfg(target_os = "linux")]
     {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -366,8 +384,14 @@ mod tests {
     <property name="ThemeName" type="string" value="Greybird"/>
     <property name="IconThemeName" type="string" value="elementary-xfce-dark"/>
   </property></channel>"#;
-        assert_eq!(parse_xfce_xsettings_icon_theme(xml), Some("elementary-xfce-dark".into()));
-        assert_eq!(clean_theme_name("'Mint-Y-Aqua'\n"), Some("Mint-Y-Aqua".into()));
+        assert_eq!(
+            parse_xfce_xsettings_icon_theme(xml),
+            Some("elementary-xfce-dark".into())
+        );
+        assert_eq!(
+            clean_theme_name("'Mint-Y-Aqua'\n"),
+            Some("Mint-Y-Aqua".into())
+        );
         assert_eq!(clean_theme_name("\"Cosmic\""), Some("Cosmic".into()));
         assert_eq!(clean_theme_name("../../etc"), None);
         assert_eq!(clean_theme_name("  "), None);

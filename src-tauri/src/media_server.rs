@@ -88,7 +88,11 @@ fn send_status(stream: &mut TcpStream, status: &str) {
     let _ = stream.write_all(msg.as_bytes());
 }
 
-fn handle_client(mut stream: TcpStream, expected_token: &str, registry: &Arc<Mutex<MediaRegistry>>) {
+fn handle_client(
+    mut stream: TcpStream,
+    expected_token: &str,
+    registry: &Arc<Mutex<MediaRegistry>>,
+) {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
@@ -121,10 +125,10 @@ fn handle_client(mut stream: TcpStream, expected_token: &str, registry: &Arc<Mut
         if trimmed.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("range") {
-                range_val = Some(v.trim().to_string());
-            }
+        if let Some((k, v)) = trimmed.split_once(':')
+            && k.trim().eq_ignore_ascii_case("range")
+        {
+            range_val = Some(v.trim().to_string());
         }
     }
 
@@ -343,14 +347,21 @@ mod tests {
 
     #[test]
     fn media_server_serves_full_and_range_requests() {
-        let tmp = std::env::temp_dir().join(format!("cascade-media-test-{}.mp4", std::process::id()));
+        let tmp =
+            std::env::temp_dir().join(format!("cascade-media-test-{}.mp4", std::process::id()));
         let payload = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         std::fs::write(&tmp, payload).unwrap();
 
         let url = register_media(&tmp).expect("server should start and return url");
         let (h_full, b_full) = http_get(&url, None);
-        assert!(h_full.starts_with("HTTP/1.1 200 OK"), "unexpected header: {h_full}");
-        assert!(h_full.contains("Content-Type: video/mp4"), "missing video/mp4: {h_full}");
+        assert!(
+            h_full.starts_with("HTTP/1.1 200 OK"),
+            "unexpected header: {h_full}"
+        );
+        assert!(
+            h_full.contains("Content-Type: video/mp4"),
+            "missing video/mp4: {h_full}"
+        );
         assert_eq!(b_full, payload);
 
         let (h_part, b_part) = http_get(&url, Some("bytes=4-11"));
@@ -366,7 +377,10 @@ mod tests {
 
         let bad_url = url.replace("/m/", "/m/invalidtoken");
         let (h_bad, _) = http_get(&bad_url, None);
-        assert!(h_bad.starts_with("HTTP/1.1 404 Not Found"), "expected 404: {h_bad}");
+        assert!(
+            h_bad.starts_with("HTTP/1.1 404 Not Found"),
+            "expected 404: {h_bad}"
+        );
 
         let _ = std::fs::remove_file(&tmp);
     }
