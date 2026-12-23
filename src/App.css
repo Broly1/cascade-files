@@ -518,6 +518,8 @@ html[data-maximized="true"] .app {
 .app-list { max-height: 260px; overflow-y: auto; }
 .toast { position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); z-index: 80; padding: 8px 16px; background: var(--toast-bg); color: var(--toast-fg); border-radius: 10px; box-shadow: var(--shadow); }
 
+.hint { position: fixed; z-index: 90; padding: 6px 10px; background: var(--toast-bg); color: var(--toast-fg); border-radius: 6px; font-size: 12px; white-space: nowrap; box-shadow: var(--shadow); pointer-events: none; }
+
 /* scrollbars: components/Scrollbars.tsx draws them, over the area under the pointer. The
    native ones stay clear and only keep the 12px free, so nothing moves when one appears. */
 ::-webkit-scrollbar { width: 12px; height: 12px; }

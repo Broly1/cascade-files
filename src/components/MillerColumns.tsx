@@ -16,6 +16,7 @@ import {
 import { sortEntries } from "../utils/format";
 import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
+import { ResizeHandle } from "./ResizeHandle";
 
 interface Props {
   tabId?: string;
@@ -382,24 +383,14 @@ export function MillerColumns({
               );
             })}
             </div>
-            <div
+            <ResizeHandle
               className="col-resizer"
-              title={t("resizePreviewTitle")}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                // Sem isto, arrastar seleciona o texto da prévia.
-                e.preventDefault();
-              }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                startResize(i, e.clientX);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
+              onStart={(x) => startResize(i, x)}
+              onReset={() =>
                 setColWidths((w) =>
                   allFit(preferred, viewWidth) ? { ...w, [i]: DEFAULT_WIDTH } : {},
-                );
-              }}
+                )
+              }
             />
           </div>
         );

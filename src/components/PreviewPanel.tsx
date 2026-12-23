@@ -15,6 +15,7 @@ import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
+import { ResizeHandle } from "./ResizeHandle";
 import type { FilePreview, TagDef } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
 
@@ -110,15 +111,7 @@ export function PreviewPanel({
 
   return (
     <aside className="preview" style={{ width }}>
-      <div
-        className="preview-resizer"
-        title={t("resizePreviewTitle")}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          startResize(e.clientX);
-        }}
-        onDoubleClick={() => setWidth(300)}
-      />
+      <ResizeHandle className="preview-resizer" onStart={startResize} onReset={() => setWidth(300)} />
       <div className="preview-head">
         <span>{t("previewTitle")}</span>
         <div>
