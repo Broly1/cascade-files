@@ -3604,30 +3604,42 @@ pub async fn run_cleaner(category_ids: Vec<String>) -> Result<CleanerResult, Str
                 cmds.push("dnf clean packages");
             }
             if need_logs {
-                cmds.push("journalctl --vacuum-time=7d");
+                cmds.push("journalctl --rotate && journalctl --vacuum-time=7d && if [ -r /etc/machine-id ]; then mid=$(tr -d ' \\n\\r' </etc/machine-id); for d in /var/log/journal/*/; do [ -d \"$d\" ] || continue; base=$(basename \"$d\"); if [ -n \"$mid\" ] && [ \"$base\" != \"$mid\" ] && [ -z \"$(find \"$d\" -type f -mtime -7 2>/dev/null)\" ]; then rm -rf \"$d\"; fi; done; fi");
             }
             let joined = cmds.join(" && ");
             match host_command("pkexec").args(["sh", "-c", &joined]).output() {
                 Ok(out) if out.status.success() => {
                     if need_apt {
                         let after = measure_apt_cache().0;
-                        freed_bytes = freed_bytes.saturating_add(apt_before.saturating_sub(after));
-                        cleaned_ids.push("apt_cache".into());
+                        let freed = apt_before.saturating_sub(after);
+                        freed_bytes = freed_bytes.saturating_add(freed);
+                        if freed > 0 || after == 0 {
+                            cleaned_ids.push("apt_cache".into());
+                        }
                     }
                     if need_pacman {
                         let after = measure_pacman_cache().0;
-                        freed_bytes = freed_bytes.saturating_add(pacman_before.saturating_sub(after));
-                        cleaned_ids.push("pacman_cache".into());
+                        let freed = pacman_before.saturating_sub(after);
+                        freed_bytes = freed_bytes.saturating_add(freed);
+                        if freed > 0 || after == 0 {
+                            cleaned_ids.push("pacman_cache".into());
+                        }
                     }
                     if need_dnf {
                         let after = measure_dnf_cache().0;
-                        freed_bytes = freed_bytes.saturating_add(dnf_before.saturating_sub(after));
-                        cleaned_ids.push("dnf_cache".into());
+                        let freed = dnf_before.saturating_sub(after);
+                        freed_bytes = freed_bytes.saturating_add(freed);
+                        if freed > 0 || after == 0 {
+                            cleaned_ids.push("dnf_cache".into());
+                        }
                     }
                     if need_logs {
                         let after = dir_size_and_count(Path::new("/var/log/journal")).0;
-                        freed_bytes = freed_bytes.saturating_add(logs_before.saturating_sub(after));
-                        cleaned_ids.push("system_logs".into());
+                        let freed = logs_before.saturating_sub(after);
+                        freed_bytes = freed_bytes.saturating_add(freed);
+                        if freed > 0 || after == 0 {
+                            cleaned_ids.push("system_logs".into());
+                        }
                     }
                 }
                 Ok(out) => {
