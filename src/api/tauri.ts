@@ -21,11 +21,12 @@ import type {
   UpdateInfo,
   WindowControlsTheme,
 } from "../types/files";
+import type { Rgba } from "../utils/cssColor";
 
 export const api = {
   showMainWindow: () => invoke<void>("show_main_window"),
-  setWindowGlass: (enabled: boolean, radius: number) =>
-    invoke<GlassStatus>("set_window_glass", { enabled, radius }),
+  setWindowGlass: (enabled: boolean, radius: number, glass: Rgba, solid: Rgba) =>
+    invoke<GlassStatus>("set_window_glass", { enabled, radius, glass, solid }),
   renderPdfPage: (path: string, page: number, maxDim: number) =>
     invoke<string>("render_pdf_page", { path, page, maxDim }),
   listDirectory: (path: string, showHidden: boolean) =>

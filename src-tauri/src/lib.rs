@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod backdrop;
 mod cleaner;
 mod fs_ops;
 #[cfg(target_os = "linux")]
@@ -165,6 +167,10 @@ mod first_frame {
         static HELD: Cell<bool> = const { Cell::new(false) };
     }
 
+    pub fn held() -> bool {
+        HELD.get()
+    }
+
     pub fn hold(win: &tauri::WebviewWindow) {
         let Ok(window) = win.gtk_window() else { return };
         window.realize();
@@ -174,8 +180,7 @@ mod first_frame {
         }
     }
 
-    /// Draws the middle pixel of the window off screen until the page shows up
-    /// in it. Drawing also matters by itself: the web view only starts painting
+    /// Draws the top of the window off screen until the page shows up in it. Drawing also matters by itself: the web view only starts painting
     /// once it has been drawn.
     pub fn release_when_painted(win: &tauri::WebviewWindow) {
         let win = win.clone();
@@ -196,15 +201,14 @@ mod first_frame {
         if !window.is_mapped() {
             return None;
         }
-        let (width, height) = window.size();
-        let mut pixel = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
-        let context = Context::new(&pixel).ok()?;
-        context.translate(-f64::from(width / 2), -f64::from(height / 2));
+        // The tabs and the top bar: with glass, the page paints no background.
+        let mut top = ImageSurface::create(Format::ARgb32, window.size().0, 80).ok()?;
+        let context = Context::new(&top).ok()?;
         window.draw(&context);
         drop(context);
-        pixel.flush();
-        // An unpainted web view leaves the pixel fully transparent.
-        let painted = pixel.data().ok()?.iter().any(|byte| *byte != 0);
+        top.flush();
+        // An unpainted web view leaves it fully transparent.
+        let painted = top.data().ok()?.iter().any(|byte| *byte != 0);
         Some(painted)
     }
 
@@ -230,13 +234,16 @@ struct GlassStatus {
     active: bool,
 }
 
-/// Requests (or drops) compositor blur behind the window. Runs on the GTK
+/// Requests (or drops) compositor blur behind the window, and paints the window
+/// with `glass` or `solid`, depending on whether there is blur. Runs on the GTK
 /// main thread, which owns the window's Wayland surface.
 #[tauri::command]
 async fn set_window_glass(
     window: tauri::WebviewWindow,
     enabled: bool,
     radius: u32,
+    glass: [u8; 4],
+    solid: [u8; 4],
 ) -> Result<GlassStatus, String> {
     #[cfg(target_os = "linux")]
     {
@@ -244,7 +251,9 @@ async fn set_window_glass(
         let win = window.clone();
         window
             .run_on_main_thread(move || {
-                let _ = tx.send(glass::set(&win, enabled, radius));
+                let status = glass::set(&win, enabled, radius);
+                backdrop::set(&win, if status.active { glass } else { solid }, radius);
+                let _ = tx.send(status);
             })
             .map_err(|e| e.to_string())?;
         let s = rx.recv().map_err(|e| e.to_string())?;
@@ -261,7 +270,7 @@ async fn set_window_glass(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (window, enabled, radius);
+        let _ = (window, enabled, radius, glass, solid);
         Ok(GlassStatus {
             supported: false,
             active: false,
@@ -301,6 +310,9 @@ pub fn run() {
                 .maximized(init_max)
                 .visible(false)
                 .build()?;
+
+            #[cfg(target_os = "linux")]
+            backdrop::install(&win);
 
             // Garantia: a janela nunca fica escondida se o frontend demorar.
             let fallback = win.clone();

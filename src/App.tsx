@@ -59,6 +59,7 @@ import type {
   ViewMode,
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
+import { cssVarColor } from "./utils/cssColor";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
 import { buildMenuActions } from "./utils/menuActions";
@@ -108,6 +109,9 @@ const makeTab = (): TabState => ({
   history: { stack: [], index: -1 },
   search: "",
 });
+
+/** A opacidade que o libcosmic usa na intensidade padrão do desfoque. */
+const GLASS_OPACITY = 0.76;
 
 export default function App() {
   const [places, setPlaces] = useState<SidebarPlace[]>([]);
@@ -1348,7 +1352,8 @@ export default function App() {
     else localStorage.setItem("cascade-glass", glassPref ? "on" : "off");
   }, [glassPref]);
 
-  // Compositor blur behind the window; the CSS turns translucent only when the
+  // Compositor blur behind the window, and the color the window paints itself with,
+  // under the page. The CSS turns translucent only when the
   // compositor actually blurs, so unsupported desktops keep a solid window.
   useEffect(() => {
     if (!systemPrefsLoaded) return;
@@ -1357,7 +1362,12 @@ export default function App() {
       parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12;
     let cancelled = false;
     api
-      .setWindowGlass(glassEnabled, Math.round(radius))
+      .setWindowGlass(
+        glassEnabled,
+        Math.round(radius),
+        cssVarColor("--panel", GLASS_OPACITY),
+        cssVarColor("--bg"),
+      )
       .then((status) => {
         if (cancelled) return;
         setGlassSupported(status.supported);
@@ -1373,7 +1383,15 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [glassEnabled, resolvedStyle, systemPrefsLoaded]);
+  }, [
+    glassEnabled,
+    resolvedStyle,
+    resolvedTheme,
+    stylePref,
+    systemPrefs.paletteLight,
+    systemPrefs.paletteDark,
+    systemPrefsLoaded,
+  ]);
 
   useEffect(() => {
     localStorage.setItem("cascade-system-icons", systemIconsPref ? "on" : "off");

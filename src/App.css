@@ -244,10 +244,11 @@
    Set only while the compositor blurs behind the window (COSMIC Frosted Glass,
    Plasma 6.7+). Like COSMIC's own frosted apps: one even layer of the window
    background over the whole window, at the opacity libcosmic uses for its
-   default blur strength (76%). The sidebar and bars add no layer of their
-   own, or they would come out lighter than the rest. */
-html[data-glass="true"] body { background: transparent; }
-html[data-glass="true"] .app { background: color-mix(in srgb, var(--panel) 76%, transparent); }
+   default blur strength. The window itself paints that layer (backdrop.rs), because
+   the page lags behind while the window is stretched. The sidebar and bars add no
+   layer of their own, or they would come out lighter than the rest. */
+html[data-glass="true"] body,
+html[data-glass="true"] .app,
 html[data-glass="true"] .sidebar,
 html[data-glass="true"] .gallery-strip,
 html[data-glass="true"] .tabbar,
