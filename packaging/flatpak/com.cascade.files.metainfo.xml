@@ -4,7 +4,8 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Cascade</name>
-  <summary>Gerenciador de arquivos em colunas estilo Finder</summary>
+  <summary>Finder-inspired Miller Columns file manager</summary>
+  <summary xml:lang="pt-BR">Gerenciador de arquivos em colunas estilo Finder</summary>
   <url type="homepage">https://github.com/andremporto/cascade-files</url>
   <developer id="com.cascade">
     <name>Cascade</name>
@@ -12,6 +13,11 @@
   <content_rating type="oars-1.1"/>
   <description>
     <p>
+      Cascade is a desktop file manager for Linux inspired by the macOS Finder,
+      with cascading columns (Miller Columns), list, grid and gallery views,
+      previews of images, videos, PDF and DOCX/ODT, Quick Look and a storage overview.
+    </p>
+    <p xml:lang="pt-BR">
       Cascade é um gerenciador de arquivos desktop para Linux inspirado no Finder do macOS,
       com colunas em cascata (Miller Columns), visualização em lista, grade e galeria,
       pré-visualização de imagens, vídeos, PDF e DOCX/ODT, Quick Look e visão geral de armazenamento.

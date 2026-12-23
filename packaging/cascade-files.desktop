@@ -1,8 +1,16 @@
 [Desktop Entry]
 Type=Application
 Name=Cascade
-GenericName=Gerenciador de Arquivos
-Comment=Gerenciador de arquivos em colunas estilo Finder
+GenericName=File Manager
+GenericName[pt_BR]=Gerenciador de Arquivos
+GenericName[es]=Gestor de archivos
+GenericName[zh_CN]=文件管理器
+GenericName[ru]=Файловый менеджер
+Comment=Finder-inspired Miller Columns file manager
+Comment[pt_BR]=Gerenciador de arquivos em colunas estilo Finder
+Comment[es]=Gestor de archivos en columnas al estilo Finder
+Comment[zh_CN]=类似 Finder 的分栏式文件管理器
+Comment[ru]=Файловый менеджер с колонками в стиле Finder
 Exec=@EXEC@ %U
 Icon=cascade-files
 Terminal=false

@@ -25,8 +25,8 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Gerenciador de arquivos em colunas estilo Finder",
-    "longDescription": "Cascade é um gerenciador de arquivos desktop para Linux inspirado no Finder do macOS, com colunas em cascata (Miller Columns), visualização em lista e grade, pré-visualização de imagens, PDF e DOCX/ODT e Quick Look nativo.",
+    "shortDescription": "Finder-inspired Miller Columns file manager",
+    "longDescription": "Cascade is a desktop file manager for Linux inspired by the macOS Finder, with cascading columns (Miller Columns), list and grid views, previews of images, PDF and DOCX/ODT, and native Quick Look.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
