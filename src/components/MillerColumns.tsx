@@ -380,7 +380,11 @@ export function MillerColumns({
             <div
               className="col-resizer"
               title="Arraste para redimensionar (duplo clique reseta)"
-              onMouseDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                // Sem isto, arrastar seleciona o texto da prévia.
+                e.preventDefault();
+              }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 startResize(i, e.clientX);

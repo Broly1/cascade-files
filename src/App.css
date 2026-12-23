@@ -381,11 +381,10 @@ html[data-maximized="true"] .app {
 .columns { flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; min-width: 0; }
 .col-wrap {
   position: relative; width: 250px; flex-shrink: 0; height: 100%; display: flex;
+  /* a strip for the resize handle, beside the scrollbar and never over it */
+  padding-right: 3px; border-right: 1px solid var(--border);
 }
-.column {
-  width: 100%; height: 100%; overflow-y: auto; padding: 4px;
-  border-right: 1px solid var(--border);
-}
+.column { flex: 1; min-width: 0; height: 100%; overflow-y: auto; padding: 4px; }
 .row {
   display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px;
   border-radius: 7px; cursor: default; color: var(--text); font-weight: 450;
@@ -423,7 +422,7 @@ html[data-maximized="true"] .app {
   background: var(--panel); border-left: 1px solid var(--border);
 }
 .preview-resizer {
-  position: absolute; top: 0; left: -3px; width: 6px; height: 100%;
+  position: absolute; top: 0; left: 0; width: 6px; height: 100%;
   cursor: col-resize; z-index: 4;
 }
 .preview-resizer:hover { background: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -800,9 +799,12 @@ html[data-maximized="true"] .app {
 
 /* resizable columns + cut + drop */
 .col-resizer {
-  position: absolute; top: 0; right: 0; width: 5px; height: 100%;
+  /* on the line between two columns: the strip on this side, the padding on the other */
+  position: absolute; top: 0; right: -5px; width: 8px; height: 100%;
   cursor: col-resize; z-index: 3;
 }
+/* must not stick out of the last column, or the view could scroll past it */
+.col-wrap:last-of-type > .col-resizer { right: -1px; width: 4px; }
 .col-resizer:hover { background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .is-cut { opacity: 0.42; }
 .drop-target {
