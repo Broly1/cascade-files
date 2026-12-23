@@ -514,11 +514,20 @@ html[data-maximized="true"] .app {
 .app-list { max-height: 260px; overflow-y: auto; }
 .toast { position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); z-index: 80; padding: 8px 16px; background: var(--toast-bg); color: var(--toast-fg); border-radius: 10px; box-shadow: var(--shadow); }
 
-/* scrollbars */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
-::-webkit-scrollbar-track { background: transparent; }
+/* scrollbars: components/Scrollbars.tsx draws them, over the area under the pointer. The
+   native ones stay clear and only keep the 12px free, so nothing moves when one appears. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-thumb, ::-webkit-scrollbar-corner { background: transparent; }
+.scrollbar { position: fixed; z-index: 90; }
+.scrollbar.y { width: 12px; }
+.scrollbar.x { height: 12px; }
+/* all 12px can be grabbed; the bar itself is slim, and a little wider under the pointer */
+.scrollbar-thumb { position: absolute; background: var(--scrollbar-thumb); border-radius: 4px; }
+.scrollbar.y > .scrollbar-thumb { top: 0; right: 3px; width: 5px; }
+.scrollbar.x > .scrollbar-thumb { left: 0; bottom: 3px; height: 5px; }
+.scrollbar:hover > .scrollbar-thumb, .scrollbar.dragging > .scrollbar-thumb { background: var(--scrollbar-hover); }
+.scrollbar.y:hover > .scrollbar-thumb, .scrollbar.y.dragging > .scrollbar-thumb { right: 2px; width: 7px; }
+.scrollbar.x:hover > .scrollbar-thumb, .scrollbar.x.dragging > .scrollbar-thumb { bottom: 2px; height: 7px; }
 
 /* view switcher */
 .view-switch {

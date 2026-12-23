@@ -21,6 +21,7 @@ import { FolderIconDialog } from "./components/FolderIconDialog";
 
 import { PreviewPanel } from "./components/PreviewPanel";
 import { QuickLookModal } from "./components/QuickLookModal";
+import { Scrollbars } from "./components/Scrollbars";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StorageView } from "./components/StorageView";
@@ -2103,6 +2104,7 @@ export default function App() {
         </div>
       )}
       <div role="status">{toast && <div className="toast">{toast}</div>}</div>
+      <Scrollbars />
     </div>
         </FolderIconsContext.Provider>
       </SystemIconsProvider>
