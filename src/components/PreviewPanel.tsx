@@ -15,6 +15,7 @@ import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
+import { Picture } from "./Picture";
 import { ResizeHandle } from "./ResizeHandle";
 import type { FilePreview, TagDef } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
@@ -189,7 +190,7 @@ export function PreviewPanel({
               return (
                 <>
                   {preview.entry.category === "image" && (
-                    <img
+                    <Picture
                       key={preview.entry.path + ver}
                       className="preview-img"
                       src={getAssetUrl(preview.entry.path, ver)}
@@ -198,7 +199,7 @@ export function PreviewPanel({
                     />
                   )}
                   {preview.entry.category === "psd" && preview.previewImagePath && (
-                    <img
+                    <Picture
                       key={preview.previewImagePath + ver}
                       className="preview-img preview-alpha"
                       src={getAssetUrl(preview.previewImagePath, ver)}
@@ -210,7 +211,7 @@ export function PreviewPanel({
                     (videoFailed ? (
                       <div className="preview-video-fallback">
                         {preview.previewImagePath && (
-                          <img
+                          <Picture
                             className="preview-img"
                             src={getAssetUrl(preview.previewImagePath, ver)}
                             alt={preview.entry.name}
@@ -224,7 +225,7 @@ export function PreviewPanel({
                     ) : !videoPlaying ? (
                       preview.previewImagePath ? (
                         <div className="preview-media-poster" onClick={() => setVideoPlaying(true)}>
-                          <img
+                          <Picture
                             className="preview-img"
                             src={getAssetUrl(preview.previewImagePath, ver)}
                             alt={preview.entry.name}
@@ -295,7 +296,7 @@ export function PreviewPanel({
                     </div>
                   )}
                   {preview.pdfPreviewPath && (
-                    <img
+                    <Picture
                       key={preview.pdfPreviewPath + ver}
                       className="preview-img preview-page"
                       src={getAssetUrl(preview.pdfPreviewPath, ver)}

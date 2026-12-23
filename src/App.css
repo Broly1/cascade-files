@@ -436,6 +436,8 @@ html[data-maximized="true"] .app {
 .preview-empty { color: var(--text-dim-strong); text-align: center; padding: 40px 20px; }
 .preview-body { flex: 1; overflow-y: auto; padding: 4px 14px 14px; }
 .preview-img { width: 100%; max-height: min(55vh, 520px); object-fit: contain; border-radius: var(--radius); background: #ffffff; border: 1px solid var(--border); cursor: zoom-in; }
+/* Picture.tsx: no background or border until there is a picture to go with them */
+img[data-loading] { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 .preview-video { width: 100%; min-height: 140px; max-height: min(50vh, 420px); object-fit: contain; border-radius: var(--radius); background: #141413; display: block; }
 .preview-video-fallback { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .preview-audio-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0 8px; }

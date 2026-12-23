@@ -6,6 +6,7 @@ import { DocBlocksView } from "./DocBlocksView";
 import type { FilePreview } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
 import { FileIcon } from "./FileIcon";
+import { Picture } from "./Picture";
 
 interface Props {
   preview: FilePreview;
@@ -222,7 +223,7 @@ export function QuickLookModal({
           ) : (
             <div className="ql-stage">
               {isImage || isPsd ? (
-                <img
+                <Picture
                   src={isPsd ? getAssetUrl(preview.previewImagePath!, ver) : url}
                   alt={e.name}
                   className={
@@ -237,7 +238,7 @@ export function QuickLookModal({
                 />
               ) : isPdf ? (
                 pdfImgPath ? (
-                  <img
+                  <Picture
                     src={getAssetUrl(pdfImgPath, ver)}
                     alt={t("pdfPageAlt", { name: e.name, page: pdfPage })}
                     className={

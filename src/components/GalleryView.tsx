@@ -11,6 +11,7 @@ import type {
 } from "../types/files";
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
+import { Picture } from "./Picture";
 
 interface Props {
   entries: FileEntry[];
@@ -113,7 +114,7 @@ export function GalleryView(p: Props) {
         {!selected ? (
           <div className="col-empty">{p.searching ? t("nothingFound") : t("emptyFolder")}</div>
         ) : selected.category === "image" ? (
-          <img
+          <Picture
             key={selected.path + ver}
             src={getAssetUrl(selected.path, ver)}
             alt={selected.name}
@@ -122,7 +123,7 @@ export function GalleryView(p: Props) {
             onDoubleClick={() => p.onOpen(selected)}
           />
         ) : selected.category === "psd" && activePreview?.previewImagePath ? (
-          <img
+          <Picture
             src={getAssetUrl(activePreview.previewImagePath, ver)}
             alt={selected.name}
             className="gallery-media preview-alpha"
@@ -132,7 +133,7 @@ export function GalleryView(p: Props) {
           mediaFailed ? (
             <div className="gallery-fallback">
               {activePreview?.previewImagePath && (
-                <img
+                <Picture
                   src={getAssetUrl(activePreview.previewImagePath, ver)}
                   alt={selected.name}
                   className="gallery-media"
@@ -146,7 +147,7 @@ export function GalleryView(p: Props) {
           ) : !mediaPlaying ? (
             activePreview?.previewImagePath ? (
               <div className="gallery-video-poster" onClick={() => setMediaPlaying(true)}>
-                <img
+                <Picture
                   src={getAssetUrl(activePreview.previewImagePath, ver)}
                   alt={selected.name}
                   className="gallery-media"
@@ -215,7 +216,7 @@ export function GalleryView(p: Props) {
             )}
           </div>
         ) : activePreview?.pdfPreviewPath ? (
-          <img
+          <Picture
             src={getAssetUrl(activePreview.pdfPreviewPath, ver)}
             alt={selected.name}
             className="gallery-media preview-page"
