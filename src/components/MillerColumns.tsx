@@ -1,8 +1,18 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
 import { useI18n } from "../i18n";
 import type { ColumnData, FileEntry, SelectModifiers, SortState, TagDef } from "../types/files";
+import {
+  allFit,
+  columnStarts,
+  DEFAULT_WIDTH,
+  layoutColumns,
+  MAX_WIDTH,
+  MIN_WIDTH,
+  nearestColumn,
+} from "../utils/columnLayout";
 import { sortEntries } from "../utils/format";
 import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
@@ -27,10 +37,6 @@ interface Props {
   onDragStart: (e: React.DragEvent, entry: FileEntry, col: ColumnData) => void;
   onDropOnPath: (destPath: string, copy: boolean, dt?: DataTransfer, forceMove?: boolean) => void;
 }
-
-const DEFAULT_WIDTH = 250;
-const MIN_WIDTH = 160;
-const MAX_WIDTH = 520;
 
 export function MillerColumns({
   tabId,
@@ -67,11 +73,15 @@ export function MillerColumns({
   });
   const columnsRef = useRef(columns);
   const activeIndexRef = useRef(activeIndex);
-  const prevWidthRef = useRef(0);
   columnsRef.current = columns;
   activeIndexRef.current = activeIndex;
 
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
+  const [viewWidth, setViewWidth] = useState(0);
+  const preferred = columns.map((_, i) => colWidths[i] ?? DEFAULT_WIDTH);
+  const widths = layoutColumns(preferred, viewWidth);
+  const layoutKey = `${viewWidth}|${widths.join()}`;
+  const prevLayoutRef = useRef({ starts: [] as number[], viewWidth: 0 });
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const marqueeColRef = useRef<number>(0);
 
@@ -188,54 +198,50 @@ export function MillerColumns({
     return () => window.cancelAnimationFrame(raf);
   }, [tabId, columns, activeIndex]);
 
-  useEffect(() => {
+  // Antes de pintar, para a janela nunca mostrar as larguras antigas.
+  useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    prevWidthRef.current = el.clientWidth;
-
-    const observer = new ResizeObserver(() => {
-      const prevWidth = prevWidthRef.current;
-      const nextWidth = el.clientWidth;
-      prevWidthRef.current = nextWidth;
-      if (nextWidth >= prevWidth || prevWidth === 0) return;
-
-      const cols = columnsRef.current;
-      const ai = activeIndexRef.current;
-      const targetIdx = ai + 1 < cols.length ? ai + 1 : ai;
-      const targetCol = el.children[targetIdx] as HTMLElement | undefined;
-      if (!targetCol) return;
-
-      const cRect = el.getBoundingClientRect();
-      const tRect = targetCol.getBoundingClientRect();
-      const currentLeft = el.scrollLeft;
-      const colLeft = currentLeft + (tRect.left - cRect.left) - el.clientLeft;
-      const colRight = currentLeft + (tRect.right - cRect.left) - el.clientLeft;
-
-      const wasVisible =
-        colLeft >= currentLeft - 0.5 && colRight <= currentLeft + prevWidth + 0.5;
-      if (!wasVisible) return;
-
-      if (colRight > currentLeft + nextWidth + 0.5) {
-        const maxScroll = Math.max(0, el.scrollWidth - nextWidth);
-        const clamped = Math.max(
-          0,
-          Math.min(maxScroll, Math.min(colLeft, colRight - nextWidth)),
-        );
-        if (Math.abs(clamped - currentLeft) > 0.5) {
-          el.scrollTo({ left: clamped, behavior: "auto" });
-        }
-      }
-    });
-
+    if (!el) return;
+    setViewWidth(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => flushSync(() => setViewWidth(el.clientWidth)));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
+  // Com outras larguras, a mesma coluna continua na borda esquerda, e a que estava
+  // em uso continua à vista.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const prev = prevLayoutRef.current;
+    const starts = columnStarts(widths);
+    prevLayoutRef.current = { starts, viewWidth };
+    if (prev.viewWidth === 0 || prev.starts.length === 0) return;
+
+    let first = Math.min(nearestColumn(prev.starts, el.scrollLeft), starts.length - 1);
+    if (prev.viewWidth !== viewWidth) {
+      const ai = activeIndexRef.current;
+      const target = Math.min(ai + 1, starts.length - 1);
+      while (first < target && starts[target] + widths[target] > starts[first] + viewWidth) first++;
+    }
+    if (Math.abs(el.scrollLeft - starts[first]) > 0.5) {
+      el.scrollTo({ left: starts[first], behavior: "auto" });
+    }
+  }, [layoutKey]);
+
   const startResize = (colIdx: number, startX: number) => {
-    const initial = colWidths[colIdx] ?? DEFAULT_WIDTH;
+    const initial = widths[colIdx];
+    const fits = allFit(preferred, viewWidth);
+    // Cabendo todas, a coluna cresce só até o espaço livre. Não cabendo, elas têm a
+    // mesma largura, e arrastar uma muda quantas aparecem.
+    const others = preferred.reduce((total, w, i) => (i === colIdx ? total : total + w), 0);
+    const max = fits ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, viewWidth - others)) : MAX_WIDTH;
     const onMove = (ev: PointerEvent) => {
-      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, initial + (ev.clientX - startX)));
-      setColWidths((w) => ({ ...w, [colIdx]: next }));
+      const next = Math.max(MIN_WIDTH, Math.min(max, initial + (ev.clientX - startX)));
+      setColWidths((w) =>
+        fits ? { ...w, [colIdx]: next } : Object.fromEntries(preferred.map((_, i) => [i, next])),
+      );
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -261,11 +267,10 @@ export function MillerColumns({
             ? col.entries.filter((e) => e.name.toLowerCase().includes(q))
             : col.entries;
         const visible = sortEntries(filtered, sort);
-        const width = colWidths[i] ?? DEFAULT_WIDTH;
         const isVirtualCol = col.path.startsWith("cascade://");
 
         return (
-          <div key={col.path + i} className="col-wrap" style={{ width }}>
+          <div key={col.path + i} className="col-wrap" style={{ width: widths[i] }}>
             <div
               className={
                 "column" +
@@ -391,7 +396,9 @@ export function MillerColumns({
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                setColWidths((w) => ({ ...w, [i]: DEFAULT_WIDTH }));
+                setColWidths((w) =>
+                  allFit(preferred, viewWidth) ? { ...w, [i]: DEFAULT_WIDTH } : {},
+                );
               }}
             />
           </div>

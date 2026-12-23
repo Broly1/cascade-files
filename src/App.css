@@ -378,9 +378,14 @@ html[data-maximized="true"] .app {
 .usage-bar { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
 
 /* columns */
-.columns { flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; min-width: 0; }
+.columns {
+  flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; min-width: 0;
+  /* always stops at the edge of a column, so none is left cut in half */
+  scroll-snap-type: x mandatory;
+}
 .col-wrap {
   position: relative; width: 250px; flex-shrink: 0; height: 100%; display: flex;
+  scroll-snap-align: start;
   /* a strip for the resize handle, beside the scrollbar and never over it */
   padding-right: 3px; border-right: 1px solid var(--border);
 }
