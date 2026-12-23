@@ -911,13 +911,13 @@ export default function App() {
     pasting.current = true;
     try {
       if (sourceMode === "cut") {
-        await api.moveEntries(sourcePaths, targetDir);
+        await api.moveEntries(sourcePaths, targetDir, t("copyLabel"));
         setClipboard({ mode: "copy", paths: [] });
         setOsHasFiles(false);
         api.setSystemClipboard([], false).catch(() => {});
         notify(t("itemsMoved"));
       } else {
-        await api.copyEntries(sourcePaths, targetDir);
+        await api.copyEntries(sourcePaths, targetDir, t("copyLabel"));
         notify(t("itemsPasted"));
       }
     } catch (e) {
@@ -1045,10 +1045,10 @@ export default function App() {
     if (!shouldCopy && paths.every((p) => parentOf(p) === destPath)) return;
     try {
       if (shouldCopy) {
-        await api.copyEntries(paths, destPath);
+        await api.copyEntries(paths, destPath, t("copyLabel"));
         notify(t("itemsCopiedToast", { count: paths.length }));
       } else {
-        await api.moveEntries(paths, destPath);
+        await api.moveEntries(paths, destPath, t("copyLabel"));
         notify(t("itemsMovedToast", { count: paths.length }));
       }
     } catch (e) {

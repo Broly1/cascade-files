@@ -441,7 +441,9 @@ fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
+/// Um caminho livre para `file_name`. Se o nome já existe, `copy_label` entra nele: é a
+/// palavra "cópia" no idioma da interface, como em "foto (cópia 2).jpg".
+pub fn unique_dest_path(dest_dir: &Path, file_name: &str, copy_label: &str) -> PathBuf {
     let candidate = dest_dir.join(file_name);
     if fs::symlink_metadata(&candidate).is_err() {
         return candidate;
@@ -458,9 +460,9 @@ pub fn unique_dest_path(dest_dir: &Path, file_name: &str) -> PathBuf {
     let mut n = 1;
     loop {
         let label = if n == 1 {
-            "cópia".to_string()
+            copy_label.to_string()
         } else {
-            format!("cópia {n}")
+            format!("{copy_label} {n}")
         };
         let c = dest_dir.join(format!("{stem} ({label}){ext}"));
         if fs::symlink_metadata(&c).is_err() {
@@ -778,6 +780,7 @@ pub async fn rename_entry(old_path: String, new_name: String) -> Result<FileEntr
 pub(crate) fn copy_entries_sync(
     sources: Vec<String>,
     dest_dir: String,
+    copy_label: &str,
     app: Option<&tauri::AppHandle>,
 ) -> Result<Vec<FileEntry>, String> {
     let dest = Path::new(&dest_dir);
@@ -820,7 +823,7 @@ pub(crate) fn copy_entries_sync(
     let mut out = Vec::with_capacity(validated.len());
     let mut res: Result<(), String> = Ok(());
     for (sp, name) in validated {
-        let target = unique_dest_path(dest, &name);
+        let target = unique_dest_path(dest, &name, copy_label);
         let mut visited = HashSet::new();
         if let Err(e) = copy_recursive_inner(
             &sp,
@@ -861,10 +864,13 @@ pub async fn copy_entries(
     app: tauri::AppHandle,
     sources: Vec<String>,
     dest_dir: String,
+    copy_label: String,
 ) -> Result<Vec<FileEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || copy_entries_sync(sources, dest_dir, Some(&app)))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        copy_entries_sync(sources, dest_dir, &copy_label, Some(&app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -986,6 +992,7 @@ fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
 pub(crate) fn move_entries_sync(
     sources: Vec<String>,
     dest_dir: String,
+    copy_label: &str,
     app: Option<&tauri::AppHandle>,
 ) -> Result<Vec<FileEntry>, String> {
     let dest = Path::new(&dest_dir);
@@ -1043,7 +1050,7 @@ pub(crate) fn move_entries_sync(
     let mut out = Vec::new();
     let mut res: Result<(), String> = Ok(());
     for (sp, name) in validated {
-        let target = unique_dest_path(dest, &name);
+        let target = unique_dest_path(dest, &name, copy_label);
         if let Err(e) = move_path_with_progress(&sp, &target, &cancel, Some(&mut tracker)) {
             res = Err(e);
             break;
@@ -1100,10 +1107,13 @@ pub async fn move_entries(
     app: tauri::AppHandle,
     sources: Vec<String>,
     dest_dir: String,
+    copy_label: String,
 ) -> Result<Vec<FileEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || move_entries_sync(sources, dest_dir, Some(&app)))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        move_entries_sync(sources, dest_dir, &copy_label, Some(&app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// O nome real de cada item, conferindo antes se todos estão na Lixeira.
@@ -1119,26 +1129,35 @@ fn trash_names(trash: &Trash, paths: &[String]) -> Result<Vec<Result<OsString, F
 }
 
 /// Devolve um item à pasta de onde ele saiu.
-fn restore_item(trash: &Trash, name: &OsStr) -> Result<String, String> {
+fn restore_item(trash: &Trash, name: &OsStr, copy_label: &str) -> Result<String, String> {
     trash.restore(name, |file, info| {
         let origin = parse_trashinfo_path(info, &home_dir()).ok_or(UserError::BadRestoreInfo)?;
         let (Some(parent), Some(name)) = (origin.parent(), origin.file_name()) else {
             return Err(UserError::BadRestoreInfo.into());
         };
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let target = unique_dest_path(parent, &name.to_string_lossy());
+        let target = unique_dest_path(parent, &name.to_string_lossy(), copy_label);
         move_path(file, &target)?;
         Ok(target.to_string_lossy().to_string())
     })
 }
 
 #[tauri::command]
-pub async fn restore_from_trash(paths: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn restore_from_trash(
+    paths: Vec<String>,
+    copy_label: String,
+) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let trash = Trash::current();
         trash_names(&trash, &paths)?
             .into_iter()
-            .map(|name| restore_item(&trash, &name.map_err(|_| UserError::AmbiguousName)?))
+            .map(|name| {
+                restore_item(
+                    &trash,
+                    &name.map_err(|_| UserError::AmbiguousName)?,
+                    &copy_label,
+                )
+            })
             .collect()
     })
     .await
@@ -1713,7 +1732,12 @@ mod tests {
         // SAFETY: o caminho é uma string C válida.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let text = |path: PathBuf| path.to_string_lossy().to_string();
-        let result = copy_entries_sync(vec![text(d.join("src"))], text(d.join("dst")), None);
+        let result = copy_entries_sync(
+            vec![text(d.join("src"))],
+            text(d.join("dst")),
+            "cópia",
+            None,
+        );
         assert_eq!(result.unwrap_err(), String::from(UserError::SpecialFile));
         // O que chegou a ser copiado não fica no destino.
         assert!(!d.join("dst/src").exists());
@@ -1813,10 +1837,10 @@ mod tests {
         write(trash.info_of("a.txt".as_ref()), 0);
         fs::write(trash.info_of("a.txt".as_ref()), info).unwrap();
         write(d.join("home/a.txt"), 1);
-        let restored = restore_item(&trash, "a.txt".as_ref()).unwrap();
+        let restored = restore_item(&trash, "a.txt".as_ref(), "cópia").unwrap();
         assert_eq!(fs::metadata(restored).unwrap().len(), 5);
         assert_eq!(fs::metadata(d.join("home/a.txt")).unwrap().len(), 1);
-        let gone = restore_item(&trash, "a.txt".as_ref());
+        let gone = restore_item(&trash, "a.txt".as_ref(), "cópia");
         assert_eq!(gone.unwrap_err(), "error:noRestoreInfo");
     }
 
@@ -1881,9 +1905,20 @@ mod tests {
     fn unique_names() {
         let d = tmpdir("uniq");
         fs::write(d.join("a.txt"), "x").unwrap();
-        assert_eq!(unique_dest_path(&d, "a.txt"), d.join("a (cópia).txt"));
+        assert_eq!(
+            unique_dest_path(&d, "a.txt", "cópia"),
+            d.join("a (cópia).txt")
+        );
         fs::write(d.join("a (cópia).txt"), "x").unwrap();
-        assert_eq!(unique_dest_path(&d, "a.txt"), d.join("a (cópia 2).txt"));
+        assert_eq!(
+            unique_dest_path(&d, "a.txt", "cópia"),
+            d.join("a (cópia 2).txt")
+        );
+        // A palavra vem da interface, no idioma da pessoa.
+        assert_eq!(
+            unique_dest_path(&d, "a.txt", "copy"),
+            d.join("a (copy).txt")
+        );
     }
 
     #[test]
@@ -1908,6 +1943,7 @@ mod tests {
         let moved = move_entries_sync(
             vec![d.join("a/f.txt").to_string_lossy().to_string()],
             d.join("b").to_string_lossy().to_string(),
+            "cópia",
             None,
         )
         .unwrap();
@@ -1916,6 +1952,7 @@ mod tests {
         let err = move_entries_sync(
             vec![d.join("a").to_string_lossy().to_string()],
             d.join("a/sub").to_string_lossy().to_string(),
+            "cópia",
             None,
         );
         assert!(err.is_err());
@@ -2066,6 +2103,7 @@ mod tests {
             copy_entries_sync(
                 vec![existing.to_string_lossy().to_string()],
                 d.join("no-such-dest").to_string_lossy().to_string(),
+                "cópia",
                 None,
             )
             .is_err()
@@ -2078,6 +2116,7 @@ mod tests {
                     missing.to_string_lossy().to_string(),
                 ],
                 dest_dir.to_string_lossy().to_string(),
+                "cópia",
                 None,
             )
             .is_err()
@@ -2108,6 +2147,7 @@ mod tests {
                 broken_link.to_string_lossy().to_string(),
             ],
             dest.to_string_lossy().to_string(),
+            "cópia",
             None,
         )
         .unwrap();
@@ -2129,6 +2169,7 @@ mod tests {
         copy_entries_sync(
             vec![broken_link.to_string_lossy().to_string()],
             dest.to_string_lossy().to_string(),
+            "cópia",
             None,
         )
         .unwrap();
@@ -2154,6 +2195,7 @@ mod tests {
         let copied = copy_entries_sync(
             vec![folder.to_string_lossy().to_string()],
             dest.to_string_lossy().to_string(),
+            "cópia",
             None,
         )
         .unwrap();
@@ -2168,6 +2210,7 @@ mod tests {
             copy_entries_sync(
                 vec![folder.to_string_lossy().to_string()],
                 nested.to_string_lossy().to_string(),
+                "cópia",
                 None,
             )
             .is_err()

@@ -58,7 +58,7 @@ export function useTrash({ notify, t, reload }: Options) {
   const restore = (entries: FileEntry[]) =>
     exclusive(async () => {
       try {
-        await api.restoreFromTrash(pathsOf(entries));
+        await api.restoreFromTrash(pathsOf(entries), t("copyLabel"));
         notify(
           entries.length === 1
             ? t("restoredOne", { name: entries[0].name })

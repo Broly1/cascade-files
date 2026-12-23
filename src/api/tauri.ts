@@ -38,16 +38,17 @@ export const api = {
     invoke<FileEntry>("create_file", { parentPath, name }),
   renameEntry: (oldPath: string, newName: string) =>
     invoke<FileEntry>("rename_entry", { oldPath, newName }),
-  copyEntries: (sources: string[], destDir: string) =>
-    invoke<FileEntry[]>("copy_entries", { sources, destDir }),
+  copyEntries: (sources: string[], destDir: string, copyLabel: string) =>
+    invoke<FileEntry[]>("copy_entries", { sources, destDir, copyLabel }),
   cancelConversion: () => invoke<void>("cancel_conversion"),
   cancelTransfer: (id: string) => invoke<void>("cancel_transfer", { id }),
   sameFilesystem: (source: string, dest: string) =>
     invoke<boolean>("same_filesystem", { source, dest }),
-  moveEntries: (sources: string[], destDir: string) =>
-    invoke<FileEntry[]>("move_entries", { sources, destDir }),
+  moveEntries: (sources: string[], destDir: string, copyLabel: string) =>
+    invoke<FileEntry[]>("move_entries", { sources, destDir, copyLabel }),
   moveToTrash: (paths: string[]) => invoke<void>("move_to_trash", { paths }),
-  restoreFromTrash: (paths: string[]) => invoke<string[]>("restore_from_trash", { paths }),
+  restoreFromTrash: (paths: string[], copyLabel: string) =>
+    invoke<string[]>("restore_from_trash", { paths, copyLabel }),
   deletePermanently: (paths: string[]) => invoke<FsIssue[]>("delete_permanently", { paths }),
   emptyTrash: () => invoke<FsIssue[]>("empty_trash"),
   getDiskSpace: (path: string) => invoke<SpaceInfo>("get_disk_space", { path }),
