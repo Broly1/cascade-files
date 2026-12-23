@@ -35,6 +35,9 @@ pub(crate) enum UserError {
     ConversionCancelled,
     UnsupportedImage,
     RotateFailed,
+    UnknownFileType,
+    ClipboardFailed,
+    DiskInfoFailed,
 }
 
 impl From<UserError> for String {

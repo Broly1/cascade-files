@@ -747,14 +747,14 @@ pub async fn create_file(parent_path: String, name: String) -> Result<FileEntry,
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&name)?;
         let p = Path::new(&parent_path).join(&name);
-        if p.exists() {
-            return Err("Já existe um item com esse nome.".into());
+        if is_taken(&p) {
+            return Err(UserError::NameTaken.into());
         }
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&p)
-            .map_err(|e| e.to_string())?;
+            .map_err(io_error)?;
         entry_from_path(&p)
     })
     .await

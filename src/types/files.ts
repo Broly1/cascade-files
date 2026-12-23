@@ -309,7 +309,10 @@ export type UserErrorCode =
   | "fileeFailed"
   | "conversionCancelled"
   | "unsupportedImage"
-  | "rotateFailed";
+  | "rotateFailed"
+  | "unknownFileType"
+  | "clipboardFailed"
+  | "diskInfoFailed";
 
 export type WindowControlKind = "minimize" | "maximize" | "close";
 

@@ -460,7 +460,7 @@ fn list_open_with_apps_sync(path: String) -> Result<Vec<AppCandidate>, String> {
         .lines()
         .find_map(|l| l.trim().strip_prefix("standard::content-type:"))
         .map(|s| s.trim().to_string())
-        .ok_or("Tipo MIME desconhecido.")?;
+        .ok_or(UserError::UnknownFileType)?;
     let apps = host_command("gio")
         .args(["mime", &mime])
         .output()
@@ -819,7 +819,7 @@ pub async fn set_system_clipboard(
 
         let uris = encode_clipboard_uris(&paths);
         if uris.is_empty() {
-            return Err("Nenhum caminho válido para a área de transferência.".into());
+            return Err(UserError::ClipboardFailed.into());
         }
         let op = if cut { "cut" } else { "copy" };
         let gnome_payload = format!("{op}\n{}", uris.join("\n"));
@@ -933,9 +933,7 @@ pub async fn set_system_clipboard(
                 clipboard.store();
                 let _ = tx.send(Ok(()));
             } else {
-                let _ = tx.send(Err(
-                    "Falha ao definir a área de transferência do sistema.".into()
-                ));
+                let _ = tx.send(Err(UserError::ClipboardFailed.into()));
             }
         })
         .map_err(|e| e.to_string())?;
@@ -3164,7 +3162,7 @@ pub async fn analyze_drive_storage(mount_point: String) -> Result<DriveStorageRe
                     .to_string();
                 let parts: Vec<&str> = line.split_whitespace().collect();
                 if parts.len() < 4 {
-                    return Err("Não foi possível obter informações do disco.".into());
+                    return Err(UserError::DiskInfoFailed.into());
                 }
                 let n = parts.len();
                 let dev = parts[..n - 3].join(" ");

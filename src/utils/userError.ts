@@ -31,6 +31,9 @@ const KEYS: Record<UserErrorCode, TranslationKey> = {
   conversionCancelled: "errorConversionCancelled",
   unsupportedImage: "errorUnsupportedImage",
   rotateFailed: "errorRotateFailed",
+  unknownFileType: "errorUnknownFileType",
+  clipboardFailed: "errorClipboardFailed",
+  diskInfoFailed: "errorDiskInfoFailed",
 };
 
 /** O texto de um erro do backend: traduzido se veio como "error:<código>". */

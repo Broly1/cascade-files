@@ -925,7 +925,10 @@ fn typescript_knows_every_user_error() {
         FileeFailed => Some(ConversionCancelled),
         ConversionCancelled => Some(UnsupportedImage),
         UnsupportedImage => Some(RotateFailed),
-        RotateFailed => None,
+        RotateFailed => Some(UnknownFileType),
+        UnknownFileType => Some(ClipboardFailed),
+        ClipboardFailed => Some(DiskInfoFailed),
+        DiskInfoFailed => None,
     });
     let known = typescript_union("UserErrorCode");
     let sent: Vec<String> = all.into_iter().map(String::from).collect();
