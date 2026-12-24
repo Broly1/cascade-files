@@ -1321,7 +1321,7 @@ export default function App() {
         : resolvedTheme === "dark"
           ? systemPrefs.paletteDark
           : systemPrefs.paletteLight;
-    applyPaletteVars(root, paletteCssVars(palette));
+    applyPaletteVars(root, paletteCssVars(palette, resolvedTheme === "dark"));
     const accent = systemPrefs.accentColor ?? palette?.accent ?? null;
     if (resolvedStyle !== "cascade" && accent) {
       root.style.setProperty("--sys-accent", accent);

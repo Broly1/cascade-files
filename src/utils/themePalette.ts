@@ -23,6 +23,7 @@ export const PALETTE_VARS = [
   "--storage-track",
   "--bg-zebra",
   "--btn-bg",
+  "--switch-active-bg",
   "--accent-fg",
 ] as const;
 
@@ -31,18 +32,21 @@ const STORAGE_KEY = "cascade-palette-vars";
 const mix = (a: string, pct: number, b: string) => `color-mix(in srgb, ${a} ${pct}%, ${b})`;
 
 /** CSS variables for a palette; empty when it lacks a background or text color. */
-export function paletteCssVars(p: ThemePalette | null | undefined): Record<string, string> {
+export function paletteCssVars(p: ThemePalette | null | undefined, dark = false): Record<string, string> {
   if (!p) return {};
   const window = p.windowBg ?? p.viewBg;
   const view = p.viewBg ?? p.windowBg;
   const fg = p.viewFg ?? p.windowFg;
   if (!window || !view || !fg) return {};
+  const card = p.cardBg ?? view;
   const vars: Record<string, string> = {
     "--bg": view,
     "--panel": window,
     "--bg-side": p.sidebarBg ?? window,
     "--bg-top": p.headerBg ?? window,
-    "--surface-float": p.cardBg ?? view,
+    "--surface-float": card,
+    // Toolbar buttons that are on. A dark card is too close to the toolbar to stand out.
+    "--switch-active-bg": dark ? mix(fg, 14, card) : card,
     "--text": fg,
     "--text-dim": p.dimFg ?? mix(fg, 62, view),
     "--text-dim-strong": mix(fg, 80, view),
