@@ -395,6 +395,9 @@ html[data-maximized="true"] .app {
   display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px;
   border-radius: 7px; cursor: default; color: var(--text); font-weight: 450;
 }
+/* A file's highlight ends at its name; a folder's reaches the arrow at the edge. */
+.row.is-file { width: fit-content; max-width: 100%; }
+.row.is-file .row-name { flex: 0 1 auto; }
 .row:hover { background: var(--bg-hover); }
 .row.selected { background: var(--bg-sel-inactive); }
 .row.selected .chev { color: var(--text-dim-strong); }

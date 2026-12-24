@@ -323,6 +323,7 @@ export function MillerColumns({
                   data-entry-path={entry.path}
                   className={
                     "row" +
+                    (entry.isDir ? "" : " is-file") +
                     (isSelected ? " selected" : "") +
                     (isPrimary ? " primary" : "") +
                     (isCut ? " is-cut" : "") +
