@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getAssetUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
@@ -19,6 +19,8 @@ import { Picture } from "./Picture";
 import { ResizeHandle } from "./ResizeHandle";
 import type { FilePreview, TagDef } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
+
+const DEFAULT_WIDTH = 300;
 
 interface Props {
   preview: FilePreview | null;
@@ -30,6 +32,8 @@ interface Props {
   allTags: TagDef[];
   entryTagIds: string[];
   galleryMode?: boolean;
+  /** Goes up each time the layout is reset. */
+  layoutReset?: number;
   canRotate?: boolean;
   rotating?: boolean;
   cacheBust: number;
@@ -58,6 +62,7 @@ export function PreviewPanel({
   allTags,
   entryTagIds,
   galleryMode = false,
+  layoutReset = 0,
   canRotate = false,
   rotating = false,
   cacheBust,
@@ -78,7 +83,7 @@ export function PreviewPanel({
   const { lang, t, tagLabel, formatFileKind } = useI18n();
   const [width, setWidth] = useState<number>(() => {
     const n = Number(localStorage.getItem("cascade-preview-width"));
-    return Number.isFinite(n) && n >= 240 && n <= 720 ? n : 300;
+    return Number.isFinite(n) && n >= 240 && n <= 720 ? n : DEFAULT_WIDTH;
   });
 
   const [videoFailed, setVideoFailed] = useState(false);
@@ -97,6 +102,14 @@ export function PreviewPanel({
     localStorage.setItem("cascade-preview-width", String(width));
   }, [width]);
 
+  // Not on mount: that keeps the saved width.
+  const lastReset = useRef(layoutReset);
+  useEffect(() => {
+    if (lastReset.current === layoutReset) return;
+    lastReset.current = layoutReset;
+    setWidth(DEFAULT_WIDTH);
+  }, [layoutReset]);
+
   const startResize = (startX: number) => {
     const initial = width;
     const onMove = (ev: PointerEvent) => {
@@ -112,7 +125,7 @@ export function PreviewPanel({
 
   return (
     <aside className="preview" style={{ width }}>
-      <ResizeHandle className="preview-resizer" onStart={startResize} onReset={() => setWidth(300)} />
+      <ResizeHandle className="preview-resizer" onStart={startResize} onReset={() => setWidth(DEFAULT_WIDTH)} />
       <div className="preview-head">
         <span>{t("previewTitle")}</span>
         <div>

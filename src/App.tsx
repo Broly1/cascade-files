@@ -63,7 +63,7 @@ import { cssVarColor } from "./utils/cssColor";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
 import { buildMenuActions } from "./utils/menuActions";
-import { clampZoom, readStoredZoom } from "./utils/zoom";
+import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
 import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
 import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
@@ -99,6 +99,7 @@ function readStoredLangPref(): LanguagePreference {
     : "system";
 }
 
+const DEFAULT_FONT_SIZE = 13;
 const ROTATABLE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "ico"]);
 
 let tabSeq = 1;
@@ -173,8 +174,17 @@ export default function App() {
   const [iconScale, setIconScale] = useState<number>(readStoredZoom);
   const [fontSize, setFontSize] = useState<number>(() => {
     const n = Number(localStorage.getItem("cascade-font-size"));
-    return Number.isFinite(n) && n >= 11 && n <= 18 ? n : 13;
+    return Number.isFinite(n) && n >= 11 && n <= 18 ? n : DEFAULT_FONT_SIZE;
   });
+  const [layoutReset, setLayoutReset] = useState(0);
+  const resetLayout = () => {
+    setIconScale(ZOOM_DEFAULT);
+    setFontSize(DEFAULT_FONT_SIZE);
+    // The preview panel may be closed, and would come back with its saved width.
+    localStorage.removeItem("cascade-preview-width");
+    setLayoutReset((n) => n + 1);
+    void api.resetWindowSize().catch(() => {});
+  };
   const [fileeAvailable, setFileeAvailable] = useState(false);
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [quickLook, setQuickLook] = useState(false);
@@ -1785,6 +1795,7 @@ export default function App() {
         onViewMode={changeViewMode}
         onIconScale={setIconScale}
         onFontSize={setFontSize}
+        onResetLayout={resetLayout}
         onSetSort={setSort}
         search={search}
         searchScope={searchScope}
@@ -1919,6 +1930,7 @@ export default function App() {
                 tagsById={tagsById}
                 tagAssignments={tagsStore.assignments}
                 cacheBust={cacheBust}
+                layoutReset={layoutReset}
                 onSelect={(ci, e, mods) => void selectEntry(ci, e, mods)}
                 onSelectPaths={selectColumnPaths}
                 onOpen={openEntry}
@@ -1986,6 +1998,7 @@ export default function App() {
             allTags={tagsStore.tags}
             entryTagIds={preview ? (tagsStore.assignments[preview.entry.path] ?? []) : []}
             galleryMode={viewMode === "gallery"}
+            layoutReset={layoutReset}
             canRotate={
               !!preview &&
               !preview.entry.isDir &&

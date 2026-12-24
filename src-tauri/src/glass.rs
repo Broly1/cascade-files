@@ -291,6 +291,19 @@ pub fn set(window: &tauri::WebviewWindow, enabled: bool, radius: u32) -> GlassSt
     })
 }
 
+/// Drops the blur of a window about to be hidden: its surface goes away, and a
+/// later one may get the same address. `refresh` puts the blur back.
+pub fn detach() {
+    GLASS.with(|slot| {
+        if let Slot::Ready(g) = &mut *slot.borrow_mut()
+            && let Some((_, effect)) = g.effect.take()
+        {
+            effect.destroy();
+            g.last = None;
+        }
+    });
+}
+
 /// Keeps the blur region in step with the window's size and maximized state,
 /// and attaches a blur requested while the window was still hidden.
 pub fn refresh(window: &tauri::WebviewWindow) {

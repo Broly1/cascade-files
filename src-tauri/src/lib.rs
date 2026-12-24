@@ -19,10 +19,13 @@ mod test_dir;
 mod user_error;
 
 #[cfg(target_os = "linux")]
-use gtk::prelude::GtkWindowExt;
+use gtk::gdk::prelude::{DisplayExtManual, MonitorExt};
+#[cfg(target_os = "linux")]
+use gtk::prelude::{GtkWindowExt, WidgetExt};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -31,6 +34,12 @@ static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 static WINDOW_READY: AtomicBool = AtomicBool::new(false);
 
 const STATE_VERSION: u8 = 2;
+/// The window size on the first run.
+const DEFAULT_SIZE: (u32, u32) = (1280, 800);
+const MIN_SIZE: (u32, u32) = (860, 520);
+/// Height left free for the desktop's panels on Wayland.
+#[cfg(target_os = "linux")]
+const WAYLAND_PANELS: i32 = 100;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct WindowState {
@@ -49,19 +58,64 @@ fn window_state_path() -> PathBuf {
 fn load_window_state() -> Option<WindowState> {
     let raw = fs::read_to_string(window_state_path()).ok()?;
     let st: WindowState = serde_json::from_str(&raw).ok()?;
-    if st.version == STATE_VERSION && st.width >= 860 && st.height >= 520 {
+    if st.version == STATE_VERSION && st.width >= MIN_SIZE.0 && st.height >= MIN_SIZE.1 {
         Some(st)
     } else {
         None
     }
 }
 
-fn save_window_state(win: &tauri::WebviewWindow) {
-    if win.is_minimized().unwrap_or(false) {
-        return;
+/// The size a reset asked to leave. COSMIC doesn't let an app resize its own
+/// window, so while it still has this size, the default is saved in its place
+/// and the next start uses it.
+static SIZE_LEFT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+fn size_to_save(
+    current: (u32, u32),
+    left: &mut Option<(u32, u32)>,
+    default: (u32, u32),
+) -> (u32, u32) {
+    if *left == Some(current) {
+        return default;
     }
+    *left = None;
+    current
+}
+
+/// The first run's size, or less where the screen has less room free.
+fn fit_default((width, height): (i32, i32)) -> (u32, u32) {
+    (
+        (width.max(0) as u32).clamp(MIN_SIZE.0, DEFAULT_SIZE.0),
+        (height.max(0) as u32).clamp(MIN_SIZE.1, DEFAULT_SIZE.1),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn on_wayland(window: &gtk::ApplicationWindow) -> bool {
+    window.display().backend().is_wayland()
+}
+
+/// The first run's size, fitted to the screen the window is on.
+#[cfg(target_os = "linux")]
+fn default_size(win: &tauri::WebviewWindow) -> (u32, u32) {
+    let free = win.gtk_window().ok().and_then(|gw| {
+        let area = gw.display().monitor_at_window(&gw.window()?)?.workarea();
+        // Only X11 tells an app how much the panels take.
+        let panels = if on_wayland(&gw) { WAYLAND_PANELS } else { 0 };
+        Some((area.width(), area.height() - panels))
+    });
+    free.map_or(DEFAULT_SIZE, fit_default)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn default_size(_win: &tauri::WebviewWindow) -> (u32, u32) {
+    DEFAULT_SIZE
+}
+
+/// Whether the window is maximized, and its size.
+fn window_size(win: &tauri::WebviewWindow) -> (bool, Option<(u32, u32)>) {
     #[cfg(target_os = "linux")]
-    let (maximized, dims) = match win.gtk_window() {
+    let state = match win.gtk_window() {
         Ok(gw) => {
             let max = gw.is_maximized();
             let (w, h) = gw.size();
@@ -71,7 +125,7 @@ fn save_window_state(win: &tauri::WebviewWindow) {
     };
 
     #[cfg(not(target_os = "linux"))]
-    let (maximized, dims) = {
+    let state = {
         let max = win.is_maximized().unwrap_or(false);
         let d = win.inner_size().ok().map(|sz| {
             let scale = win.scale_factor().unwrap_or(1.0);
@@ -81,19 +135,33 @@ fn save_window_state(win: &tauri::WebviewWindow) {
         (max, d)
     };
 
+    state
+}
+
+fn save_window_state(win: &tauri::WebviewWindow) {
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let (maximized, dims) = window_size(win);
+
     let (width, height) = if maximized {
         load_window_state()
             .map(|p| (p.width, p.height))
-            .unwrap_or((1280, 800))
+            .unwrap_or(DEFAULT_SIZE)
     } else if let Some((w, h)) = dims {
         if w < 600 || h < 400 {
             return;
         }
-        (w.clamp(860, 3840), h.clamp(520, 2160))
+        let mut left = SIZE_LEFT.lock().unwrap_or_else(|e| e.into_inner());
+        let size = (w.clamp(MIN_SIZE.0, 3840), h.clamp(MIN_SIZE.1, 2160));
+        size_to_save(size, &mut left, default_size(win))
     } else {
         return;
     };
+    write_window_state(width, height, maximized);
+}
 
+fn write_window_state(width: u32, height: u32, maximized: bool) {
     let path = window_state_path();
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
@@ -150,6 +218,73 @@ fn reveal_window(win: &tauri::WebviewWindow) {
 #[tauri::command]
 fn show_main_window(window: tauri::WebviewWindow) {
     reveal_window(&window);
+}
+
+/// Back to the first run's size, now or (see `SIZE_LEFT`) at the next start.
+#[tauri::command]
+fn reset_window_size(window: tauri::WebviewWindow) -> Result<(), String> {
+    let (maximized, dims) = window_size(&window);
+    let left = if maximized {
+        // The size it goes back to when it stops being maximized.
+        load_window_state().map(|s| (s.width, s.height))
+    } else {
+        dims
+    };
+    *SIZE_LEFT.lock().unwrap_or_else(|e| e.into_inner()) = left;
+    let (w, h) = default_size(&window);
+    write_window_state(w, h, false);
+    #[cfg(target_os = "linux")]
+    if let Ok(gw) = window.gtk_window()
+        && on_wayland(&gw)
+        && system::detect_desktop() != "cosmic"
+    {
+        if maximized {
+            reopen_unmaximized(window, gw, (w, h));
+        } else if dims != Some((w, h)) {
+            reopen_with_size(&window, &gw, (w, h));
+        }
+        return Ok(());
+    }
+    if maximized {
+        window.unmaximize().map_err(|e| e.to_string())?;
+    }
+    window
+        .set_size(tauri::LogicalSize::new(w as f64, h as f64))
+        .map_err(|e| e.to_string())
+}
+
+/// Reopened while still maximized, the window would get back the size it had
+/// before that, so this waits for the desktop to unmaximize it.
+#[cfg(target_os = "linux")]
+fn reopen_unmaximized(window: tauri::WebviewWindow, gw: gtk::ApplicationWindow, size: (u32, u32)) {
+    use gtk::glib::{ControlFlow, timeout_add_local};
+    gw.unmaximize();
+    let mut checks = 0;
+    timeout_add_local(Duration::from_millis(20), move || {
+        checks += 1;
+        if gw.is_maximized() && checks < 50 {
+            return ControlFlow::Continue;
+        }
+        reopen_with_size(&window, &gw, size);
+        ControlFlow::Break
+    });
+}
+
+/// Growing near an edge would leave part of the window off the screen, and on
+/// Wayland an app can't move its own window. Hidden and shown again, the
+/// desktop places it like a new one.
+#[cfg(target_os = "linux")]
+fn reopen_with_size(
+    window: &tauri::WebviewWindow,
+    gw: &gtk::ApplicationWindow,
+    (width, height): (u32, u32),
+) {
+    glass::detach();
+    gw.hide();
+    gw.resize(width as i32, height as i32);
+    gw.show();
+    glass::refresh(window);
+    gw.present();
 }
 
 /// Keeps the window from drawing between being shown and the page's first
@@ -297,13 +432,13 @@ pub fn run() {
             let (init_w, init_h) = saved
                 .as_ref()
                 .map(|s| (s.width as f64, s.height as f64))
-                .unwrap_or((1280.0, 800.0));
+                .unwrap_or((DEFAULT_SIZE.0 as f64, DEFAULT_SIZE.1 as f64));
             let init_max = saved.as_ref().map(|s| s.maximized).unwrap_or(false);
 
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Cascade")
                 .inner_size(init_w, init_h)
-                .min_inner_size(860.0, 520.0)
+                .min_inner_size(MIN_SIZE.0 as f64, MIN_SIZE.1 as f64)
                 .decorations(false)
                 .transparent(true)
                 .disable_drag_drop_handler()
@@ -341,6 +476,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             show_main_window,
+            reset_window_size,
             set_window_glass,
             fs_ops::list_directory,
             fs_ops::get_file_preview,
@@ -397,4 +533,28 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_is_kept_until_the_window_changes_size() {
+        let mut left = Some((1400, 900));
+        let default = (1280, 668);
+        assert_eq!(size_to_save((1400, 900), &mut left, default), default);
+        assert_eq!(size_to_save((1000, 700), &mut left, default), (1000, 700));
+        // Resized by hand since: the old size counts again.
+        assert_eq!(size_to_save((1400, 900), &mut left, default), (1400, 900));
+    }
+
+    #[test]
+    fn the_default_size_fits_a_small_screen() {
+        assert_eq!(fit_default((1920, 1080)), DEFAULT_SIZE);
+        assert_eq!(fit_default((1366, 741)), (1280, 741));
+        assert_eq!(fit_default((1024, 673)), (1024, 673));
+        // Never below the window's minimum.
+        assert_eq!(fit_default((800, 480)), MIN_SIZE);
+    }
 }

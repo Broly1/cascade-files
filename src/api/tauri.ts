@@ -25,6 +25,7 @@ import type { Rgba } from "../utils/cssColor";
 
 export const api = {
   showMainWindow: () => invoke<void>("show_main_window"),
+  resetWindowSize: () => invoke<void>("reset_window_size"),
   setWindowGlass: (enabled: boolean, radius: number, glass: Rgba, solid: Rgba) =>
     invoke<GlassStatus>("set_window_glass", { enabled, radius, glass, solid }),
   renderPdfPage: (path: string, page: number, maxDim: number) =>

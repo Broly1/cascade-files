@@ -17,6 +17,7 @@ import {
   Moon,
   PanelRight,
   Plus,
+  RotateCcw,
   RotateCw,
   Search,
   Settings,
@@ -61,6 +62,7 @@ interface Props {
   onViewMode: (m: ViewMode) => void;
   onIconScale: (n: number) => void;
   onFontSize: (n: number) => void;
+  onResetLayout: () => void;
   onSetSort: (s: SortState) => void;
   search: string;
   searchScope: SearchScope;
@@ -523,6 +525,10 @@ export function TopBar(p: Props) {
                   <span>{t("frostedGlass")}</span>
                 </button>
               )}
+              <button className="pop-radio" title={t("resetLayoutTitle")} onClick={p.onResetLayout}>
+                <span className="pop-dot"><RotateCcw size={12} /></span>
+                <span>{t("resetLayout")}</span>
+              </button>
               <div className="ctx-sep" />
               <div className="pop-title">{t("sortTitle")}</div>
               {sortOptions.map(([label, st]) => {

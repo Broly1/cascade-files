@@ -30,6 +30,8 @@ interface Props {
   tagsById: Record<string, TagDef>;
   tagAssignments: Record<string, string[]>;
   cacheBust: number;
+  /** Goes up each time the layout is reset. */
+  layoutReset: number;
   onSelect: (colIndex: number, entry: FileEntry, mods?: SelectModifiers) => void;
   onSelectPaths: (colIndex: number, paths: string[]) => void;
   onOpen: (entry: FileEntry) => void;
@@ -51,6 +53,7 @@ export function MillerColumns({
   tagsById,
   tagAssignments,
   cacheBust,
+  layoutReset,
   onSelect,
   onSelectPaths,
   onOpen,
@@ -78,6 +81,7 @@ export function MillerColumns({
   activeIndexRef.current = activeIndex;
 
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
+  useEffect(() => setColWidths({}), [layoutReset]);
   const [viewWidth, setViewWidth] = useState(0);
   const preferred = columns.map((_, i) => colWidths[i] ?? DEFAULT_WIDTH);
   const widths = layoutColumns(preferred, viewWidth);
