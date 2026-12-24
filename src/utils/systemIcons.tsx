@@ -37,6 +37,22 @@ const PLACE_ICONS: Record<string, string> = {
   trash: "user-trash",
 };
 
+const SVG_URL = "data:image/svg+xml;base64,";
+
+/**
+ * Gives an icon the color of the text. Breeze and Papirus draw their line icons
+ * in a color the app is meant to replace: theirs may not show on the window.
+ */
+export function withTextColor(url: string, color: string): string {
+  if (!color || !url.startsWith(SVG_URL)) return url;
+  const svg = atob(url.slice(SVG_URL.length));
+  const colored = svg.replace(
+    /(\.ColorScheme-Text\s*\{[^}]*?\bcolor\s*:\s*)[^;}]+/,
+    (_, rule: string) => rule + color,
+  );
+  return colored === svg ? url : SVG_URL + btoa(colored);
+}
+
 export interface SystemIcons {
   enabled: boolean;
   /** Cascade style: Cascade's own icons everywhere, file types included. */

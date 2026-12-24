@@ -64,7 +64,7 @@ import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
 import { buildMenuActions } from "./utils/menuActions";
 import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
-import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, type SystemIcons } from "./utils/systemIcons";
+import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, withTextColor, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
 import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
 import "./App.css";
@@ -129,6 +129,7 @@ export default function App() {
   const [glassSupported, setGlassSupported] = useState(false);
   const [systemIconsPref, setSystemIconsPref] = useState<boolean>(readStoredSystemIconsPref);
   const [systemIconUrls, setSystemIconUrls] = useState<Record<string, string>>({});
+  const [textColor, setTextColor] = useState("");
   const [specialFolders, setSpecialFolders] = useState<Record<string, string>>({});
   const [langPref, setLangPref] = useState<LanguagePreference>(readStoredLangPref);
   const [systemPrefs, setSystemPrefs] = useState<SystemPreferences>({
@@ -1345,6 +1346,7 @@ export default function App() {
     } else {
       root.style.removeProperty("--font");
     }
+    setTextColor(getComputedStyle(root).getPropertyValue("--text").trim());
   }, [
     resolvedStyle,
     resolvedTheme,
@@ -1437,14 +1439,21 @@ export default function App() {
     };
   }, [systemPrefsLoaded, systemIconsActive, systemPrefs.iconTheme]);
 
+  // The only line icon here; the others have colors of their own.
+  const iconUrls = useMemo(() => {
+    const recent = systemIconUrls["document-open-recent"];
+    if (!recent) return systemIconUrls;
+    return { ...systemIconUrls, "document-open-recent": withTextColor(recent, textColor) };
+  }, [systemIconUrls, textColor]);
+
   const systemIcons: SystemIcons = useMemo(
     () => ({
       enabled: systemIconsActive,
       cascadeIcons: stylePref === "cascade",
-      urls: systemIconUrls,
+      urls: iconUrls,
       specialFolders: { ...specialFoldersFromPlaces(places), ...specialFolders },
     }),
-    [systemIconsActive, stylePref, systemIconUrls, places, specialFolders],
+    [systemIconsActive, stylePref, iconUrls, places, specialFolders],
   );
 
   useEffect(() => {
