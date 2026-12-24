@@ -82,11 +82,11 @@ fn size_to_save(
     current
 }
 
-/// The first run's size, or less where the screen has less room free.
-fn fit_default((width, height): (i32, i32)) -> (u32, u32) {
+/// `size`, or less where the screen has less `room`.
+fn fit(size: (u32, u32), room: (i32, i32)) -> (u32, u32) {
     (
-        (width.max(0) as u32).clamp(MIN_SIZE.0, DEFAULT_SIZE.0),
-        (height.max(0) as u32).clamp(MIN_SIZE.1, DEFAULT_SIZE.1),
+        size.0.min(room.0.max(0) as u32).max(MIN_SIZE.0),
+        size.1.min(room.1.max(0) as u32).max(MIN_SIZE.1),
     )
 }
 
@@ -95,16 +95,51 @@ fn on_wayland(window: &gtk::ApplicationWindow) -> bool {
     window.display().backend().is_wayland()
 }
 
+/// What the panels leave free on a screen.
+#[cfg(target_os = "linux")]
+fn free_room(monitor: &gtk::gdk::Monitor, wayland: bool) -> (i32, i32) {
+    let area = monitor.workarea();
+    // Only X11 tells an app how much the panels take.
+    let panels = if wayland { WAYLAND_PANELS } else { 0 };
+    (area.width(), area.height() - panels)
+}
+
 /// The first run's size, fitted to the screen the window is on.
 #[cfg(target_os = "linux")]
 fn default_size(win: &tauri::WebviewWindow) -> (u32, u32) {
-    let free = win.gtk_window().ok().and_then(|gw| {
-        let area = gw.display().monitor_at_window(&gw.window()?)?.workarea();
-        // Only X11 tells an app how much the panels take.
-        let panels = if on_wayland(&gw) { WAYLAND_PANELS } else { 0 };
-        Some((area.width(), area.height() - panels))
+    let room = win.gtk_window().ok().and_then(|gw| {
+        let monitor = gw.display().monitor_at_window(&gw.window()?)?;
+        Some(free_room(&monitor, on_wayland(&gw)))
     });
-    free.map_or(DEFAULT_SIZE, fit_default)
+    room.map_or(DEFAULT_SIZE, |room| fit(DEFAULT_SIZE, room))
+}
+
+/// The size to open with. There is no window yet to tell which screen it will
+/// be on, so a saved size only has to fit the largest one.
+#[cfg(target_os = "linux")]
+fn start_size(saved: Option<(u32, u32)>) -> (u32, u32) {
+    let size = saved.unwrap_or(DEFAULT_SIZE);
+    let Some(display) = gtk::gdk::Display::default() else {
+        return size;
+    };
+    let room = if saved.is_some() {
+        (0..display.n_monitors())
+            .filter_map(|n| display.monitor(n))
+            .map(|monitor| monitor.workarea())
+            .map(|area| (area.width(), area.height()))
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+    } else {
+        display
+            .primary_monitor()
+            .or_else(|| display.monitor(0))
+            .map(|monitor| free_room(&monitor, display.backend().is_wayland()))
+    };
+    room.map_or(size, |room| fit(size, room))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_size(saved: Option<(u32, u32)>) -> (u32, u32) {
+    saved.unwrap_or(DEFAULT_SIZE)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -429,15 +464,12 @@ pub fn run() {
             std::thread::spawn(preview_cache::remove_old_preview_cache);
 
             let saved = load_window_state();
-            let (init_w, init_h) = saved
-                .as_ref()
-                .map(|s| (s.width as f64, s.height as f64))
-                .unwrap_or((DEFAULT_SIZE.0 as f64, DEFAULT_SIZE.1 as f64));
+            let (init_w, init_h) = start_size(saved.as_ref().map(|s| (s.width, s.height)));
             let init_max = saved.as_ref().map(|s| s.maximized).unwrap_or(false);
 
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Cascade")
-                .inner_size(init_w, init_h)
+                .inner_size(init_w as f64, init_h as f64)
                 .min_inner_size(MIN_SIZE.0 as f64, MIN_SIZE.1 as f64)
                 .decorations(false)
                 .transparent(true)
@@ -550,11 +582,12 @@ mod tests {
     }
 
     #[test]
-    fn the_default_size_fits_a_small_screen() {
-        assert_eq!(fit_default((1920, 1080)), DEFAULT_SIZE);
-        assert_eq!(fit_default((1366, 741)), (1280, 741));
-        assert_eq!(fit_default((1024, 673)), (1024, 673));
+    fn the_window_fits_a_small_screen() {
+        assert_eq!(fit(DEFAULT_SIZE, (1920, 1080)), DEFAULT_SIZE);
+        assert_eq!(fit(DEFAULT_SIZE, (1366, 741)), (1280, 741));
+        assert_eq!(fit(DEFAULT_SIZE, (1024, 673)), (1024, 673));
+        assert_eq!(fit((1900, 1000), (1366, 741)), (1366, 741));
         // Never below the window's minimum.
-        assert_eq!(fit_default((800, 480)), MIN_SIZE);
+        assert_eq!(fit(DEFAULT_SIZE, (800, 480)), MIN_SIZE);
     }
 }
