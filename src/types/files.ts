@@ -377,6 +377,8 @@ export interface ThemePalette {
   dimFg: string | null;
   accent: string | null;
   accentFg: string | null;
+  /** How solid a frosted window is, from 0 to 255; null = the desktop doesn't say. */
+  glassAlpha: number | null;
 }
 
 export interface GlassStatus {

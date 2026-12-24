@@ -111,7 +111,7 @@ const makeTab = (): TabState => ({
   search: "",
 });
 
-/** A opacidade que o libcosmic usa na intensidade padrão do desfoque. */
+/** COSMIC's default, for desktops that don't say how solid a frosted window is. */
 const GLASS_OPACITY = 0.76;
 
 export default function App() {
@@ -1372,12 +1372,14 @@ export default function App() {
     const root = document.documentElement;
     const radius =
       parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12;
+    const palette = resolvedTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
+    const alpha = palette?.glassAlpha;
     let cancelled = false;
     api
       .setWindowGlass(
         glassEnabled,
         Math.round(radius),
-        cssVarColor("--panel", GLASS_OPACITY),
+        cssVarColor("--panel", alpha == null ? GLASS_OPACITY : alpha / 255),
         cssVarColor("--bg"),
       )
       .then((status) => {

@@ -45,6 +45,8 @@ pub struct ThemePalette {
     pub accent: Option<String>,
     /// Text on the accent color.
     pub accent_fg: Option<String>,
+    /// How solid a frosted window is, from 0 to 255, when the desktop says.
+    pub glass_alpha: Option<u8>,
 }
 
 impl ThemePalette {
@@ -426,6 +428,7 @@ fn palette_from_gtk_colors(defs: &HashMap<String, String>, source: &str) -> Them
             "theme_selected_fg_color",
             "selected_fg_color",
         ]),
+        glass_alpha: None,
     }
 }
 
@@ -697,6 +700,7 @@ fn kde_palette(kdeglobals: &str) -> Option<ThemePalette> {
         dim_fg: color("Colors:Window", "ForegroundInactive"),
         accent,
         accent_fg: color("Colors:Selection", "ForegroundNormal"),
+        glass_alpha: None,
     })
 }
 
@@ -746,6 +750,7 @@ fn lxqt_palette(conf: &str) -> Option<ThemePalette> {
         dim_fg: None,
         accent: c("highlight_color"),
         accent_fg: c("highlighted_text_color"),
+        glass_alpha: None,
     })
 }
 
@@ -923,6 +928,8 @@ fn cosmic_palette(get: impl Fn(&str) -> Option<Ron>) -> Option<ThemePalette> {
     let primary = get("primary");
     let secondary = get("secondary");
     let accent = get("accent");
+    // Set by the Frosty, Glassy or Custom mode in COSMIC Settings.
+    let glass = get("transparent_background");
     let c =
         |v: &Option<Ron>, keys: &[&str]| v.as_ref().and_then(|r| r.path(keys)).and_then(Ron::color);
     let bg = Some(background);
@@ -941,6 +948,9 @@ fn cosmic_palette(get: impl Fn(&str) -> Option<Ron>) -> Option<ThemePalette> {
         dim_fg: None,
         accent: c(&accent, &["base"]),
         accent_fg: c(&accent, &["on"]),
+        glass_alpha: c(&glass, &["base"])
+            .and_then(|css| Rgba::parse_css(&css))
+            .map(|color| (color.a * 255.0).round() as u8),
     })
 }
 
@@ -1190,9 +1200,11 @@ mod tests {
         let p = cosmic_palette(|k| match k {
             "background" => Ron::parse(COSMIC_BG),
             "accent" => Ron::parse(accent),
+            "transparent_background" => Ron::parse("(base: \"#1B1B1B71\")"),
             _ => None,
         })
         .unwrap();
+        assert_eq!(p.glass_alpha, Some(0x71));
         assert_eq!(p.window_bg.as_deref(), Some("#1b1b1b"));
         assert_eq!(p.window_fg.as_deref(), Some("#c0c0c0"));
         assert_eq!(p.accent_fg.as_deref(), Some("#000000"));
