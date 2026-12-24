@@ -2249,8 +2249,8 @@ fn detect_window_controls_theme() -> WindowControlsTheme {
     }
     #[cfg(target_os = "linux")]
     {
-        // Follow the running desktop's own setting: COSMIC and Plasma keep
-        // theirs outside gsettings, whose GNOME default is close-only.
+        // Follow the running desktop's own setting. GNOME's, close-only by
+        // default, is also right on XFCE, which copies its own there.
         let gnome_layout = || {
             read_gsetting("org.gnome.desktop.wm.preferences", "button-layout")
                 .map(|v| parse_button_layout(&v))
@@ -2262,7 +2262,12 @@ fn detect_window_controls_theme() -> WindowControlsTheme {
         };
         let layout = match detect_desktop() {
             "cosmic" => Some(cosmic_button_layout()),
-            "kde" => kwin_layout().or_else(gnome_layout),
+            // Not in kwinrc until the user changes it: Plasma's default is all three.
+            "kde" => kwin_layout(),
+            "cinnamon" => read_gsetting("org.cinnamon.desktop.wm.preferences", "button-layout")
+                .map(|v| parse_button_layout(&v)),
+            // It has no setting for this: all the buttons, like its other windows.
+            "lxqt" => None,
             _ => gnome_layout().or_else(kwin_layout),
         };
         let (side, buttons) = layout.unwrap_or_else(|| {
