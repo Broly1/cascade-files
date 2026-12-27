@@ -97,6 +97,10 @@ interface Props {
   onCheckUpdates: () => void;
 }
 
+/** O menu vai até o fim da janela, então a altura máxima depende de onde ele começa. */
+const fitWindow = (menu: HTMLDivElement | null) =>
+  menu?.style.setProperty("--pop-top", `${menu.getBoundingClientRect().top}px`);
+
 export function TopBar(p: Props) {
   const { t, tagLabel } = useI18n();
   const sortOptions: [string, SortState][] = [
@@ -418,7 +422,7 @@ export function TopBar(p: Props) {
               <Settings size={16} />
             </button>
             {popOpen && (
-            <div className="view-popover">
+            <div className="view-popover" ref={fitWindow}>
               <div className="pop-row">
                 <span>{t("iconSize")}</span>
                 <div className="pop-stepper">

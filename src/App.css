@@ -955,8 +955,12 @@ img[data-loading] { background: transparent !important; border-color: transparen
 /* popover opções (ícone, fonte, ordenação) */
 .view-menu-wrap { position: relative; }
 .view-popover {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 65; width: 254px;
-  padding: 8px; background: var(--surface-float); border: 1px solid var(--border);
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 65; width: 262px;
+  /* As tall as the window allows; past that it scrolls. `scroll` keeps the bar's
+     strip as the right margin even with nothing to scroll. */
+  max-height: calc(100vh - var(--pop-top, 80px) - 10px); overflow-y: scroll;
+  overscroll-behavior: contain;
+  padding: 8px 0 8px 8px; background: var(--surface-float); border: 1px solid var(--border);
   border-radius: 10px; box-shadow: var(--shadow);
 }
 .pop-row {
