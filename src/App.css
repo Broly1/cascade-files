@@ -254,11 +254,66 @@ html[data-glass="true"] .gallery-strip,
 html[data-glass="true"] .tabbar,
 html[data-glass="true"] .topbar,
 html[data-glass="true"] .statusbar,
+html[data-glass="true"] .list-header,
 html[data-glass="true"] .trash-banner,
 html[data-glass="true"] .search-banner { background: transparent; }
 html[data-glass="true"] .preview { background: color-mix(in srgb, var(--panel) 35%, transparent); }
-/* sticky, so it needs a backing for the rows scrolling under it */
-html[data-glass="true"] .list-header { background: color-mix(in srgb, var(--panel) 85%, transparent); }
+/* Cards, fields and buttons let the window through too, as much as the desktop's
+   theme says (utils/glass.ts sets the --glass-* amounts). Menus and dialogs stay
+   solid: they cover other content, with no blur in between. */
+html[data-glass="true"] {
+  --glass-card: color-mix(in srgb, var(--surface-float) var(--glass-surface, 46%), transparent);
+  --glass-view: color-mix(in srgb, var(--bg) var(--glass-surface, 46%), transparent);
+  --glass-switch: color-mix(in srgb, var(--switch-active-bg) var(--glass-surface, 46%), transparent);
+  --glass-btn: color-mix(in srgb, var(--btn-bg) var(--glass-surface, 46%), transparent);
+  --glass-accent-bg: color-mix(in srgb, var(--accent) var(--glass-accent, 88%), transparent);
+  --glass-danger-bg: color-mix(in srgb, var(--danger) var(--glass-accent, 88%), transparent);
+}
+/* See-through dark grey disappears on dark glass, or leaves dark patches on it.
+   There, every surface is a light tint, stronger the more it has to stand out,
+   and borders are see-through as well (!important: the palette is set inline). */
+html[data-glass="true"][data-theme="dark"] {
+  --border: color-mix(in srgb, var(--text) 11%, transparent) !important;
+  --text-dim: color-mix(in srgb, var(--text) 76%, transparent) !important;
+  --glass-card: color-mix(in srgb, var(--text) 6%, transparent);
+  --glass-view: var(--glass-card);
+  --glass-btn: color-mix(in srgb, var(--text) 10%, transparent);
+  --glass-switch: color-mix(in srgb, var(--text) 18%, transparent);
+}
+html[data-glass="true"][data-theme="dark"] .preview { background: transparent; }
+/* or its white backing shows through the border */
+html[data-glass="true"][data-theme="dark"] .preview-img { background-clip: padding-box; }
+html[data-glass="true"][data-theme="dark"] .tab.active { background: var(--glass-switch); }
+html[data-glass="true"][data-theme="light"] .tab.active,
+html[data-glass="true"][data-theme="light"] .breadcrumb,
+html[data-glass="true"][data-theme="light"] .search-box,
+html[data-glass="true"][data-theme="light"] .details,
+html[data-glass="true"][data-theme="light"] .preview-text,
+html[data-glass="true"][data-theme="light"] .preview-doc,
+html[data-glass="true"] .gallery-doc,
+html[data-glass="true"] .gallery-text,
+html[data-glass="true"] .storage-card,
+html[data-glass="true"] .cleaner-hero,
+html[data-glass="true"] .cleaner-group { background: var(--glass-card); }
+html[data-glass="true"][data-theme="dark"] .details,
+html[data-glass="true"][data-theme="dark"] .preview-text,
+html[data-glass="true"][data-theme="dark"] .preview-doc,
+html[data-glass="true"] .cleaner-emblem,
+html[data-glass="true"] .cleaner-total-box,
+html[data-glass="true"] .cleaner-cat-ic,
+html[data-glass="true"] .action-group .icon-btn:hover:not(:disabled) { background: var(--glass-view); }
+html[data-glass="true"] .view-switch button.active,
+html[data-glass="true"] .action-group .icon-btn.active,
+html[data-glass="true"] .action-group .icon-btn.active:hover:not(:disabled) { background: var(--glass-switch); }
+html[data-glass="true"] .usage-bar { background: var(--glass-accent-bg); }
+html[data-glass="true"] :is(.preview, .main) :is(.btn, .gallery-qa-btn) { background: var(--glass-btn); }
+html[data-glass="true"][data-theme="light"] :is(.preview, .main) :is(.btn, .gallery-qa-btn):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+html[data-glass="true"] :is(.preview, .main) .btn.primary { background: var(--glass-accent-bg); }
+html[data-glass="true"] :is(.preview, .main) .btn.danger { background: var(--glass-danger-bg); }
+html[data-glass="true"][data-theme] :is(.preview, .main) .btn.primary:hover:not(:disabled) { background: var(--accent); }
+html[data-glass="true"][data-theme] :is(.preview, .main) .btn.danger:hover:not(:disabled) { background: var(--danger-hover); }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -554,22 +609,22 @@ img[data-loading] { background: transparent !important; border-color: transparen
 .view-switch button.active { background: var(--switch-active-bg); color: var(--text); box-shadow: var(--shadow-sm); }
 
 /* list view */
-.list-view, .grid-view { flex: 1; min-width: 0; overflow: auto; }
-.list-header {
-  position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(200px, 1fr) 96px 170px 150px;
-  background: var(--bg); border-bottom: 1px solid var(--border);
-}
+.entries-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.list-view, .grid-view { flex: 1; min-height: 0; overflow: auto; }
+.list-header { flex-shrink: 0; overflow: hidden; overflow: clip; background: var(--bg); border-bottom: 1px solid var(--border); }
+.list-header-cells { display: grid; grid-template-columns: minmax(200px, 1fr) 96px 170px 150px; }
 .list-header button {
   display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px;
   background: none; border: 0; text-align: left; font-size: 11.5px; font-weight: 600; color: var(--text-dim);
 }
 .list-header button:hover { color: var(--text); }
+.list-header button:focus-visible { outline-offset: -2px; }
 .list-row {
   display: grid; grid-template-columns: minmax(200px, 1fr) 96px 170px 150px; align-items: center;
   height: 32px; padding: 0; margin: 0 4px; border-radius: 6px;
 }
 .list-row > span { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-row:nth-child(even) { background: var(--bg-zebra); }
+.list-row:nth-child(odd) { background: var(--bg-zebra); }
 .list-row:hover { background: var(--bg-hover); }
 .list-row.selected {
   background: var(--sel-bg);

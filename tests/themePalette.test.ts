@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ThemePalette } from "../src/types/files";
-import { applyPaletteVars, paletteCssVars } from "../src/utils/themePalette";
+import { applyPaletteVars, desktopAccent, paletteCssVars } from "../src/utils/themePalette";
 
 const palette = (over: Partial<ThemePalette> = {}): ThemePalette => ({
   source: "cosmic",
@@ -45,4 +45,12 @@ test("sem paleta, a cor do botão ligado volta para a do estilo", () => {
   assert.equal(set.get("--switch-active-bg"), "#eee6d4");
   applyPaletteVars(root, paletteCssVars(null));
   assert.equal(set.size, 0);
+});
+
+test("no COSMIC, cada tema usa a própria cor de destaque", () => {
+  const dark = palette({ accent: "#8fb4dc", accentFg: "#000000" });
+  assert.equal(desktopAccent(dark, "#2a5086"), "#8fb4dc");
+  assert.equal(desktopAccent(palette(), "#2a5086"), "#2a5086");
+  assert.equal(desktopAccent({ ...dark, source: "kde" }, "#2a5086"), "#2a5086");
+  assert.equal(desktopAccent(null, null), null);
 });

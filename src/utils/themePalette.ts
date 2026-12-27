@@ -61,6 +61,15 @@ export function paletteCssVars(p: ThemePalette | null | undefined, dark = false)
   return vars;
 }
 
+/**
+ * The accent to paint with. The desktop reports only the one in use now; COSMIC's
+ * light and dark themes each have their own, and Cascade may show the other one.
+ */
+export function desktopAccent(p: ThemePalette | null, reported: string | null): string | null {
+  if (p?.source === "cosmic" && p.accent) return p.accent;
+  return reported ?? p?.accent ?? null;
+}
+
 /** Sets the palette's variables on the page (and clears the others). */
 export function applyPaletteVars(root: HTMLElement, vars: Record<string, string>) {
   for (const name of PALETTE_VARS) {

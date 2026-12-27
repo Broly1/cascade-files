@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
 import { useI18n } from "../i18n";
@@ -46,6 +46,7 @@ export function TraditionalView(p: Props) {
     ["modified", t("colModified")],
   ];
   const root = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const isVirtualCol = p.column.path.startsWith("cascade://");
 
@@ -74,6 +75,26 @@ export function TraditionalView(p: Props) {
       root.current?.querySelector(".selected.primary") ?? root.current?.querySelector(".selected");
     target?.scrollIntoView({ block: "nearest" });
   }, [p.column.selected, p.mode]);
+
+  // The header stays out of the area that scrolls, so no row passes under it (frosted
+  // glass would show it). It follows the rows sideways and leaves the scrollbar's space.
+  useLayoutEffect(() => {
+    const list = root.current;
+    const bar = header.current;
+    if (!list || !bar) return;
+    const follow = () => {
+      bar.style.marginRight = `${list.offsetWidth - list.clientWidth}px`;
+      (bar.firstElementChild as HTMLElement).style.transform = `translateX(${-list.scrollLeft}px)`;
+    };
+    follow();
+    const resized = new ResizeObserver(follow);
+    resized.observe(list);
+    list.addEventListener("scroll", follow, { passive: true });
+    return () => {
+      resized.disconnect();
+      list.removeEventListener("scroll", follow);
+    };
+  }, [p.mode]);
 
   const itemProps = (e: FileEntry) => ({
     draggable: true,
@@ -128,16 +149,7 @@ export function TraditionalView(p: Props) {
 
   return (
     <div
-      className={
-        (p.mode === "list" ? "list-view" : "grid-view") +
-        (dropTarget === p.column.path ? " drop-target" : "") +
-        (marqueeRect ? " marquee-active" : "")
-      }
-      data-icon-scale={p.iconScale}
-      style={zoomStyle(p.iconScale) as React.CSSProperties}
-      ref={root}
-      onPointerDown={handlePointerDown}
-      onClickCapture={handleClickCapture}
+      className="entries-pane"
       onContextMenu={(ev) => p.onContext(ev, null, p.column.path)}
       onDragOver={(ev) => {
         if (isVirtualCol) return;
@@ -157,86 +169,105 @@ export function TraditionalView(p: Props) {
       }}
     >
       {p.mode === "list" && (
-        <div className="list-header">
-          {headers.map(([key, label]) => (
-            <button key={key} onClick={() => p.onSort(key)}>
-              {label}
-              {p.sort.key === key &&
-                (p.sort.asc ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-            </button>
-          ))}
+        <div
+          className="list-header"
+          ref={header}
+          onWheel={(ev) => root.current?.scrollBy(ev.deltaX, ev.deltaY)}
+        >
+          <div className="list-header-cells">
+            {headers.map(([key, label]) => (
+              <button key={key} onClick={() => p.onSort(key)}>
+                {label}
+                {p.sort.key === key &&
+                  (p.sort.asc ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+              </button>
+            ))}
+          </div>
         </div>
       )}
-      {p.entries.length === 0 && (
-        <div className="col-empty">{p.searching ? t("nothingFound") : t("emptyFolder")}</div>
-      )}
-      {p.mode === "list" ? (
-        p.entries.map((e) => (
-          <div key={e.path} className={itemClass("list-row", e)} {...itemProps(e)}>
-            <span className="list-name">
-              <FileIcon
-                entry={e}
-                size={listIconSize}
-                thumb
-                folderColor={e.isDir ? p.folderColors[e.path] : undefined}
-                cacheBust={p.cacheBust}
-              />
-              <span className="row-name">{e.name}</span>
-              {(p.tagAssignments[e.path]?.length ?? 0) > 0 && (
-                <span className="tag-dots">
-                  {p.tagAssignments[e.path].slice(0, 3).map((tid) => {
-                    const tag = p.tagsById[tid];
-                    return tag ? (
-                      <span
-                        key={tid}
-                        className="tag-dot"
-                        style={{ background: tag.color }}
-                        title={tagLabel(tag)}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              )}
-            </span>
-            <span className="num">{e.isDir ? "—" : formatBytes(e.size, lang)}</span>
-            <span className="dim">{formatFileKind(e)}</span>
-            <span className="num">{formatDate(e.modified, lang, t("today"), t("yesterday"))}</span>
-          </div>
-        ))
-      ) : (
-        <div className="grid-container" ref={p.gridRef}>
-          {p.entries.map((e) => (
-            <div key={e.path} className={itemClass("grid-card", e)} {...itemProps(e)}>
-              <div className="grid-thumb-box">
+      <div
+        className={
+          (p.mode === "list" ? "list-view" : "grid-view") +
+          (dropTarget === p.column.path ? " drop-target" : "") +
+          (marqueeRect ? " marquee-active" : "")
+        }
+        data-icon-scale={p.iconScale}
+        style={zoomStyle(p.iconScale) as React.CSSProperties}
+        ref={root}
+        onPointerDown={handlePointerDown}
+        onClickCapture={handleClickCapture}
+      >
+        {p.entries.length === 0 && (
+          <div className="col-empty">{p.searching ? t("nothingFound") : t("emptyFolder")}</div>
+        )}
+        {p.mode === "list" ? (
+          p.entries.map((e) => (
+            <div key={e.path} className={itemClass("list-row", e)} {...itemProps(e)}>
+              <span className="list-name">
                 <FileIcon
                   entry={e}
-                  size={e.category === "image" ? gridImgSize : gridFileSize}
+                  size={listIconSize}
                   thumb
                   folderColor={e.isDir ? p.folderColors[e.path] : undefined}
                   cacheBust={p.cacheBust}
                 />
-              </div>
-              <span className="grid-label">{e.name}</span>
-              {(p.tagAssignments[e.path]?.length ?? 0) > 0 && (
-                <span className="tag-dots">
-                  {p.tagAssignments[e.path].slice(0, 3).map((tid) => {
-                    const tag = p.tagsById[tid];
-                    return tag ? (
-                      <span
-                        key={tid}
-                        className="tag-dot"
-                        style={{ background: tag.color }}
-                        title={tagLabel(tag)}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              )}
+                <span className="row-name">{e.name}</span>
+                {(p.tagAssignments[e.path]?.length ?? 0) > 0 && (
+                  <span className="tag-dots">
+                    {p.tagAssignments[e.path].slice(0, 3).map((tid) => {
+                      const tag = p.tagsById[tid];
+                      return tag ? (
+                        <span
+                          key={tid}
+                          className="tag-dot"
+                          style={{ background: tag.color }}
+                          title={tagLabel(tag)}
+                        />
+                      ) : null;
+                    })}
+                  </span>
+                )}
+              </span>
+              <span className="num">{e.isDir ? "—" : formatBytes(e.size, lang)}</span>
+              <span className="dim">{formatFileKind(e)}</span>
+              <span className="num">{formatDate(e.modified, lang, t("today"), t("yesterday"))}</span>
             </div>
-          ))}
-        </div>
-      )}
-      {marqueeRect && <div className="marquee-box" style={marqueeRect} />}
+          ))
+        ) : (
+          <div className="grid-container" ref={p.gridRef}>
+            {p.entries.map((e) => (
+              <div key={e.path} className={itemClass("grid-card", e)} {...itemProps(e)}>
+                <div className="grid-thumb-box">
+                  <FileIcon
+                    entry={e}
+                    size={e.category === "image" ? gridImgSize : gridFileSize}
+                    thumb
+                    folderColor={e.isDir ? p.folderColors[e.path] : undefined}
+                    cacheBust={p.cacheBust}
+                  />
+                </div>
+                <span className="grid-label">{e.name}</span>
+                {(p.tagAssignments[e.path]?.length ?? 0) > 0 && (
+                  <span className="tag-dots">
+                    {p.tagAssignments[e.path].slice(0, 3).map((tid) => {
+                      const tag = p.tagsById[tid];
+                      return tag ? (
+                        <span
+                          key={tid}
+                          className="tag-dot"
+                          style={{ background: tag.color }}
+                          title={tagLabel(tag)}
+                        />
+                      ) : null;
+                    })}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {marqueeRect && <div className="marquee-box" style={marqueeRect} />}
+      </div>
     </div>
   );
 }

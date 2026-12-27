@@ -60,13 +60,14 @@ import type {
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
 import { cssVarColor } from "./utils/cssColor";
+import { glassOpacity } from "./utils/glass";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
 import { buildMenuActions } from "./utils/menuActions";
 import { ZOOM_DEFAULT, clampZoom, readStoredZoom } from "./utils/zoom";
 import { SYSTEM_ICON_NAMES, SystemIconsProvider, specialFoldersFromPlaces, withTextColor, type SystemIcons } from "./utils/systemIcons";
 import { resetThemeFileIcons } from "./utils/iconCache";
-import { applyPaletteVars, paletteCssVars } from "./utils/themePalette";
+import { applyPaletteVars, desktopAccent, paletteCssVars } from "./utils/themePalette";
 import "./App.css";
 
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -110,9 +111,6 @@ const makeTab = (): TabState => ({
   history: { stack: [], index: -1 },
   search: "",
 });
-
-/** COSMIC's default, for desktops that don't say how solid a frosted window is. */
-const GLASS_OPACITY = 0.76;
 
 export default function App() {
   const [places, setPlaces] = useState<SidebarPlace[]>([]);
@@ -1333,7 +1331,7 @@ export default function App() {
           ? systemPrefs.paletteDark
           : systemPrefs.paletteLight;
     applyPaletteVars(root, paletteCssVars(palette, resolvedTheme === "dark"));
-    const accent = systemPrefs.accentColor ?? palette?.accent ?? null;
+    const accent = desktopAccent(palette, systemPrefs.accentColor);
     if (resolvedStyle !== "cascade" && accent) {
       root.style.setProperty("--sys-accent", accent);
     } else {
@@ -1373,13 +1371,15 @@ export default function App() {
     const radius =
       parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12;
     const palette = resolvedTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
-    const alpha = palette?.glassAlpha;
+    const opacity = glassOpacity(palette?.glassAlpha);
+    root.style.setProperty("--glass-surface", `${opacity.surface * 100}%`);
+    root.style.setProperty("--glass-accent", `${opacity.accent * 100}%`);
     let cancelled = false;
     api
       .setWindowGlass(
         glassEnabled,
         Math.round(radius),
-        cssVarColor("--panel", alpha == null ? GLASS_OPACITY : alpha / 255),
+        cssVarColor("--panel", opacity.window),
         cssVarColor("--bg"),
       )
       .then((status) => {
