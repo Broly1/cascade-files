@@ -162,6 +162,8 @@ pub struct SystemPreferences {
     pub palette_dark: Option<crate::palette::ThemePalette>,
     /// COSMIC only: which windows its compositor is set to cut to its own corners.
     pub window_clip: Option<crate::palette::WindowClip>,
+    /// A window manager on its own, which shapes every window by its own settings.
+    pub bare_wm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -145,6 +145,7 @@ export default function App() {
     paletteLight: null,
     paletteDark: null,
     windowClip: null,
+    bareWm: false,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   // What the first frame needs; the window stays hidden until all are settled.
@@ -1368,7 +1369,8 @@ export default function App() {
 
   // The desktop frames the window by its own mode, whatever the one chosen in Cascade.
   const desktopPalette = systemTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
-  const cut = cornersCut(systemPrefs.windowClip, windowTiled, glassSupported);
+  const cut =
+    systemPrefs.bareWm || cornersCut(systemPrefs.windowClip, windowTiled, glassSupported);
   const ownRadius = windowRadius(windowTiled, desktopPalette?.windowRadius ?? null, cut);
 
   useEffect(() => {

@@ -55,7 +55,7 @@
 
 ### Window
 
-- The window has square corners where a tiling window manager holds it, so no gap is left inside its border. On COSMIC they follow the Round, Slightly round or Square style.
+- On window managers such as Sway, i3, Hyprland, niri, Mango and Umbriel, the corners are the ones set there, square or rounded, with no gap inside the border. On COSMIC they follow the Round, Slightly round or Square style.
 
 ### Accessibility
 

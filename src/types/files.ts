@@ -363,6 +363,8 @@ export interface SystemPreferences {
   paletteDark: ThemePalette | null;
   /** COSMIC only: which windows its compositor is set to cut to its own corners. */
   windowClip: { floating: boolean; tiled: boolean } | null;
+  /** A window manager on its own, which shapes every window by its own settings. */
+  bareWm: boolean;
 }
 
 /** One set of the user's theme colors, each as CSS; null = the theme doesn't say. */

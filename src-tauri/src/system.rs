@@ -2131,6 +2131,63 @@ pub(crate) fn detect_desktop() -> &'static str {
     "other"
 }
 
+/// Window managers that draw square windows, or cut them to the rounding in their own
+/// settings.
+const BARE_WMS: &[&str] = &[
+    "awesome",
+    "bspwm",
+    "dwl",
+    "dwm",
+    "herbstluftwm",
+    "hyprland",
+    "i3",
+    "leftwm",
+    "mango",
+    "miracle-wm",
+    "niri",
+    "qtile",
+    "river",
+    "spectrwm",
+    "sway",
+    "swayfx",
+    "umbriel",
+    "xmonad",
+];
+
+/// Takes `sway:wlroots`, `/usr/share/xsessions/i3` and `hyprland-uwsm` alike.
+fn names_bare_wm(value: &str) -> bool {
+    value
+        .to_ascii_lowercase()
+        .split([':', ';', '/'])
+        .any(|name| {
+            BARE_WMS.iter().any(|wm| {
+                name.strip_prefix(wm)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+            })
+        })
+}
+
+fn detect_bare_wm() -> bool {
+    [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ]
+    .iter()
+    .filter_map(|var| std::env::var(var).ok())
+    .any(|value| names_bare_wm(&value))
+        // Started by hand, some name no desktop, but all of these say where they listen.
+        || [
+            "SWAYSOCK",
+            "I3SOCK",
+            "HYPRLAND_INSTANCE_SIGNATURE",
+            "NIRI_SOCKET",
+            "MANGO_INSTANCE_SIGNATURE",
+        ]
+        .iter()
+        .any(|var| std::env::var_os(var).is_some())
+}
+
 /// The desktop's light/dark setting. `theme_dark` (whether the user's theme
 /// itself is dark, from its colors) decides on desktops without such a setting.
 fn detect_system_color_scheme_with(theme_dark: Option<bool>) -> String {
@@ -2379,6 +2436,7 @@ pub(crate) fn collect_system_preferences() -> SystemPreferences {
         palette_light: palettes.light,
         palette_dark: palettes.dark,
         window_clip: crate::palette::detect_window_clip(desktop),
+        bare_wm: desktop == "other" && detect_bare_wm(),
     }
 }
 
@@ -3630,6 +3688,23 @@ mod tests {
             clean_font_family("Evil\"; } body {"),
             Some("Evil  body".into())
         );
+    }
+
+    #[test]
+    fn knows_a_window_manager_on_its_own() {
+        for name in [
+            "sway:wlroots",
+            "Hyprland",
+            "hyprland-uwsm",
+            "niri",
+            "mango",
+            "/usr/share/xsessions/i3",
+        ] {
+            assert!(names_bare_wm(name), "{name}");
+        }
+        for name in ["", "GNOME", "Budgie:GNOME", "labwc:wlroots", "i3status"] {
+            assert!(!names_bare_wm(name), "{name}");
+        }
     }
 
     #[test]
