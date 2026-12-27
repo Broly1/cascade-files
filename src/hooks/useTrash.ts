@@ -9,6 +9,8 @@ interface Options {
   t: I18nApi["t"];
   /** Recarrega as pastas à vista. */
   reload: () => Promise<void>;
+  /** Onde não há Lixeira, pergunta se é para apagar de vez. */
+  askDelete: (entries: FileEntry[]) => void;
 }
 
 export interface TrashFailure {
@@ -19,7 +21,7 @@ export interface TrashFailure {
 const pathsOf = (entries: FileEntry[]) => entries.map((entry) => entry.path);
 
 /** Mandar para a Lixeira, restaurar, excluir e esvaziar. */
-export function useTrash({ notify, t, reload }: Options) {
+export function useTrash({ notify, t, reload, askDelete }: Options) {
   // As falhas ficam numa janela: num aviso que some não daria tempo de ler.
   const [failure, setFailure] = useState<TrashFailure | null>(null);
   const [emptying, setEmptying] = useState(false);
@@ -44,7 +46,11 @@ export function useTrash({ notify, t, reload }: Options) {
   const moveToTrash = (entries: FileEntry[]) =>
     exclusive(async () => {
       try {
-        await api.moveToTrash(pathsOf(entries));
+        const left = new Set(await api.moveToTrash(pathsOf(entries)));
+        if (left.size) {
+          askDelete(entries.filter((entry) => left.has(entry.path)));
+          return;
+        }
         notify(
           entries.length === 1
             ? t("movedOneToTrash", { name: entries[0].name })
@@ -84,17 +90,23 @@ export function useTrash({ notify, t, reload }: Options) {
     }
   };
 
-  const deletePermanently = async (entries: FileEntry[]) => {
+  const deleteWith = async (
+    request: (paths: string[]) => Promise<FsIssue[]>,
+    entries: FileEntry[],
+  ) => {
     if (!entries.length) return;
     await exclusive(async () => {
       notify(t("deletingPermanently"));
       await remove(
-        api.deletePermanently(pathsOf(entries)),
+        request(pathsOf(entries)),
         "trashDeleteFailed",
         "deletedPermanentlyToast",
       );
     });
   };
+
+  const deletePermanently = (entries: FileEntry[]) => deleteWith(api.deletePermanently, entries);
+  const deleteWithoutTrash = (entries: FileEntry[]) => deleteWith(api.deleteWithoutTrash, entries);
 
   const empty = () =>
     exclusive(async () => {
@@ -107,6 +119,7 @@ export function useTrash({ notify, t, reload }: Options) {
     moveToTrash,
     restore,
     deletePermanently,
+    deleteWithoutTrash,
     empty,
     emptying,
     busy,

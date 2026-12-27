@@ -48,9 +48,10 @@ export const api = {
     invoke<boolean>("same_filesystem", { source, dest }),
   moveEntries: (sources: string[], destDir: string, copyLabel: string) =>
     invoke<FileEntry[]>("move_entries", { sources, destDir, copyLabel }),
-  moveToTrash: (paths: string[]) => invoke<void>("move_to_trash", { paths }),
+  moveToTrash: (paths: string[]) => invoke<string[]>("move_to_trash", { paths }),
   restoreFromTrash: (paths: string[], copyLabel: string) =>
     invoke<string[]>("restore_from_trash", { paths, copyLabel }),
+  deleteWithoutTrash: (paths: string[]) => invoke<FsIssue[]>("delete_without_trash", { paths }),
   deletePermanently: (paths: string[]) => invoke<FsIssue[]>("delete_permanently", { paths }),
   emptyTrash: () => invoke<FsIssue[]>("empty_trash"),
   getDiskSpace: (path: string) => invoke<SpaceInfo>("get_disk_space", { path }),

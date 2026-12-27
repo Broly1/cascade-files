@@ -3,16 +3,16 @@
 use super::delete::{Deleted, ReadOnly, remove, remove_shown_as};
 use super::errors::{drop_missing, io_issue, path_issue};
 use super::fsutil::{
-    current_uid, dir_entries, dir_refusal, fd_path, is_gone, is_symlink, open_dir_nofollow,
+    current_uid, dir_entries, dir_refusal, fd_path, is_gone, is_symlink, is_writable_dir,
+    open_dir_nofollow,
 };
 use super::mounts;
 use crate::models::{FsIssue, IssueKind};
 use crate::paths::data_home;
 use crate::user_error::UserError;
 use std::collections::HashSet;
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -34,15 +34,9 @@ pub(crate) struct Trash {
     disk: Option<PathBuf>,
 }
 
-/// Uma pasta de verdade, e não um link, em que podemos mexer. Pergunta ao sistema em
-/// vez de olhar as permissões, que num disco NTFS ou de rede não dizem tudo.
+/// Uma pasta de verdade, e não um link, em que podemos mexer.
 fn is_own_dir(path: &Path) -> bool {
-    let real = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: o caminho termina em NUL.
-    real && unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) && is_writable_dir(path)
 }
 
 /// As Lixeiras de um disco, pelas regras do freedesktop.org, com os mesmos cuidados do

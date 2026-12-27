@@ -354,6 +354,7 @@ interface DialogsProps {
   onConvertFilee: (entries: FileEntry[], format: string) => Promise<void>;
   onEmptyTrash: () => void;
   onDeletePermanently: (entries: FileEntry[]) => void;
+  onDeleteWithoutTrash: (entries: FileEntry[]) => void;
   onCreateTag: (name: string, color: string) => void;
   onDeleteTag: (id: string) => void;
   tagNames: string[];
@@ -369,6 +370,7 @@ export function Dialogs({
   onConvertFilee,
   onEmptyTrash,
   onDeletePermanently,
+  onDeleteWithoutTrash,
   onCreateTag,
   onDeleteTag,
   tagNames,
@@ -440,8 +442,10 @@ export function Dialogs({
           onClose={onClose}
         />
       );
+    case "confirmDeleteWithoutTrash":
     case "confirmPermanentDelete": {
       const { entries } = dialog;
+      const noTrash = dialog.type === "confirmDeleteWithoutTrash";
       const what =
         entries.length === 1
           ? t("permanentDeleteOne", { name: entries[0].name })
@@ -449,9 +453,9 @@ export function Dialogs({
       return (
         <ConfirmDialog
           title={t("permanentDeleteQuestion")}
-          description={`${what} ${t("actionCannotBeUndone")}`}
+          description={`${noTrash ? `${t("trashNotAvailable")} ` : ""}${what} ${t("actionCannotBeUndone")}`}
           action={t("deleteAction")}
-          onConfirm={() => onDeletePermanently(entries)}
+          onConfirm={() => (noTrash ? onDeleteWithoutTrash : onDeletePermanently)(entries)}
           onClose={onClose}
         />
       );

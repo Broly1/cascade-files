@@ -153,6 +153,8 @@ export type DialogState =
   | { type: "rename"; entry: FileEntry }
   | { type: "openWith"; entry: FileEntry }
   | { type: "confirmEmptyTrash" }
+  /** Onde não há Lixeira, como numa pasta de rede. */
+  | { type: "confirmDeleteWithoutTrash"; entries: FileEntry[] }
   | { type: "confirmPermanentDelete"; entries: FileEntry[] }
   | { type: "fileeConvert"; entries: FileEntry[] }
   | { type: "newTag" }

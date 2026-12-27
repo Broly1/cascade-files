@@ -115,6 +115,7 @@ const dialogs = (dialog: DialogState) => {
       onRename={later}
       onEmptyTrash={nothing}
       onDeletePermanently={nothing}
+      onDeleteWithoutTrash={nothing}
       onConvertFilee={later}
       onCreateTag={nothing}
       onDeleteTag={nothing}

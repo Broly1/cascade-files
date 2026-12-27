@@ -945,7 +945,12 @@ export default function App() {
     }
   };
 
-  const trash = useTrash({ notify, t, reload: reloadColumns });
+  const trash = useTrash({
+    notify,
+    t,
+    reload: reloadColumns,
+    askDelete: (entries) => setDialog({ type: "confirmDeleteWithoutTrash", entries }),
+  });
 
   const trashEntries = async (entries: FileEntry[] = selectedEntries) => {
     if (entries.length && !inTrash) await trash.moveToTrash(entries);
@@ -2134,6 +2139,7 @@ export default function App() {
         onRename={renameEntry}
         onEmptyTrash={() => void trash.empty()}
         onDeletePermanently={(entries) => void trash.deletePermanently(entries)}
+        onDeleteWithoutTrash={(entries) => void trash.deleteWithoutTrash(entries)}
         onConvertFilee={convertWithFilee}
         onDeleteTag={deleteCustomTag}
         tagNames={tagsStore.tags.map(tagLabel)}

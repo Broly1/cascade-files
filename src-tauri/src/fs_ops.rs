@@ -2,6 +2,7 @@ use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, Transf
 use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
 use crate::safe_fs::delete::{ReadOnly, Stamp, remove, remove_copied, stamp};
+use crate::safe_fs::fsutil::{is_gone, is_writable_dir};
 use crate::safe_fs::trash::Trash;
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -988,8 +989,60 @@ fn trash_reason(stderr: &str) -> Option<String> {
     first.or_else(|| lines.next_back().map(str::to_string))
 }
 
+/// O item está num lugar que pode não ter Lixeira, como uma pasta de rede, e daria para
+/// apagá-lo? No disco da pasta pessoal sempre há uma: lá, uma falha é só uma falha.
+fn may_lack_trash(path: &Path, home_device: Option<u64>) -> bool {
+    let Some(home) = home_device else {
+        return false;
+    };
+    let plain = path.is_absolute() && !path.components().any(|c| c == Component::ParentDir);
+    let away = fs::symlink_metadata(path).is_ok_and(|meta| meta.dev() != home);
+    plain && away && path.parent().is_some_and(is_writable_dir)
+}
+
+fn home_device() -> Option<u64> {
+    fs::metadata(home_dir()).ok().map(|meta| meta.dev())
+}
+
+/// O que sobrou de um envio à Lixeira que falhou, se tudo puder ser apagado no lugar.
+fn without_trash(paths: Vec<String>, home_device: Option<u64>) -> Option<Vec<String>> {
+    let left: Vec<String> = paths
+        .into_iter()
+        .filter(|path| !is_gone(Path::new(path)))
+        .collect();
+    let all = left
+        .iter()
+        .all(|path| may_lack_trash(Path::new(path), home_device));
+    (all && !left.is_empty()).then_some(left)
+}
+
+/// Apaga de vez, onde não há Lixeira, o que a pessoa confirmou. Um caminho que não
+/// devia estar no pedido recusa tudo.
+fn delete_away_from_home(
+    paths: &[String],
+    home_device: Option<u64>,
+) -> Result<Vec<FsIssue>, String> {
+    let paths = || paths.iter().map(Path::new);
+    // O que já sumiu não impede o resto.
+    if paths().any(|path| !is_gone(path) && !may_lack_trash(path, home_device)) {
+        return Err(UserError::NoPermission.into());
+    }
+    let present = paths().filter(|path| !is_gone(path));
+    Ok(present
+        .flat_map(|path| remove(path, ReadOnly::Unlock).issues)
+        .collect())
+}
+
 #[tauri::command]
-pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
+pub async fn delete_without_trash(paths: Vec<String>) -> Result<Vec<FsIssue>, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_away_from_home(&paths, home_device()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Devolve o que ficou porque ali não há Lixeira; a interface oferece apagar de vez.
+#[tauri::command]
+pub async fn move_to_trash(paths: Vec<String>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let output = crate::host::host_command("gio")
             .arg("trash")
@@ -997,8 +1050,13 @@ pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
             .args(&paths)
             .output();
         let reason = match output {
-            Ok(output) if output.status.success() => return Ok(()),
-            Ok(output) => trash_reason(&String::from_utf8_lossy(&output.stderr)),
+            Ok(output) if output.status.success() => return Ok(Vec::new()),
+            Ok(output) => {
+                if let Some(left) = without_trash(paths, home_device()) {
+                    return Ok(left);
+                }
+                trash_reason(&String::from_utf8_lossy(&output.stderr))
+            }
             Err(e) => Some(format!("gio: {e}")),
         };
         let error = String::from(UserError::TrashFailed);
@@ -2248,6 +2306,50 @@ mod tests {
         assert!(shown().is_empty());
         assert!(!base.join("info/evil.trashinfo").exists());
         assert!(d.join("usb/trip/photo.jpg").exists());
+    }
+
+    #[test]
+    fn only_what_has_no_trash_can_be_deleted_in_its_place() {
+        use std::os::unix::fs::MetadataExt;
+        let d = TestDir::new("no-trash");
+        let here = fs::metadata(&*d).unwrap().dev();
+        let away = Some(here + 1);
+        for name in ["a", "folder/b", "kept", "locked/c", "documents/thesis"] {
+            write(d.join(name), 1);
+        }
+        std::os::unix::fs::symlink(d.join("documents"), d.join("link")).unwrap();
+        let paths = |list: &[&str]| -> Vec<String> {
+            list.iter()
+                .map(|name| d.join(name).to_string_lossy().to_string())
+                .collect()
+        };
+
+        // No disco da pasta pessoal, ou sem saber qual é, nunca.
+        for home in [Some(here), None] {
+            assert_eq!(without_trash(paths(&["a"]), home), None);
+            assert!(delete_away_from_home(&paths(&["a"]), home).is_err());
+        }
+        // Só o que sobrou é oferecido.
+        let left = without_trash(paths(&["gone", "a"]), away);
+        assert_eq!(left, Some(paths(&["a"])));
+        assert_eq!(without_trash(paths(&["gone"]), away), None);
+
+        // Um caminho indevido recusa tudo.
+        chmod(&d.join("locked"), 0o500);
+        for bad in ["locked/c", "folder/../kept"] {
+            assert_eq!(without_trash(paths(&["a", bad]), away), None, "{bad}");
+            let refused = delete_away_from_home(&paths(&["a", bad]), away);
+            assert_eq!(refused.unwrap_err(), "error:noPermission", "{bad}");
+        }
+        assert!(delete_away_from_home(&["a".into()], away).is_ok());
+        assert!(d.join("a").exists());
+
+        let asked = paths(&["a", "gone", "folder", "link"]);
+        assert_eq!(delete_away_from_home(&asked, away), Ok(Vec::new()));
+        for gone in ["a", "folder", "link"] {
+            assert!(is_gone(&d.join(gone)), "{gone}");
+        }
+        assert!(d.join("kept").exists() && d.join("documents/thesis").exists());
     }
 
     #[test]

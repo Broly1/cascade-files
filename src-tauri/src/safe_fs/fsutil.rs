@@ -19,6 +19,16 @@ pub(crate) fn is_gone(path: &Path) -> bool {
     matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
+/// Dá para criar e apagar coisas nesta pasta? Pergunta ao sistema em vez de olhar as
+/// permissões, que num disco NTFS ou de rede não dizem tudo.
+pub(crate) fn is_writable_dir(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: o caminho termina em NUL.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
 pub(crate) fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
 }

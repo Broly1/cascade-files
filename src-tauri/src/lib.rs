@@ -541,6 +541,7 @@ pub fn run() {
             fs_ops::move_to_trash,
             fs_ops::restore_from_trash,
             fs_ops::delete_permanently,
+            fs_ops::delete_without_trash,
             fs_ops::empty_trash,
             fs_ops::get_disk_space,
             fs_ops::search_filesystem,
