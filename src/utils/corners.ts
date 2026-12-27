@@ -1,8 +1,4 @@
-import type { CornerPreference, SystemPreferences } from "../types/files";
-
-export function parseCornerPref(stored: string | null): CornerPreference {
-  return stored === "round" || stored === "square" ? stored : "auto";
-}
+import type { SystemPreferences } from "../types/files";
 
 /**
  * Corner radius of the window, in pixels; null = the one of Cascade's style.
@@ -15,14 +11,11 @@ export function parseCornerPref(stored: string | null): CornerPreference {
  * way it never lags behind when the desktop's style changes.
  */
 export function windowRadius(
-  pref: CornerPreference,
   tiled: boolean,
   desktopRadius: number | null,
   cut: boolean,
 ): number | null {
   if (cut) return 0;
-  if (pref === "square") return 0;
-  if (pref === "round") return null;
   return desktopRadius ?? (tiled ? 0 : null);
 }
 

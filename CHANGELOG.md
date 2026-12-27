@@ -55,7 +55,7 @@
 
 ### Window
 
-- The window has square corners where a tiling window manager holds it, so no gap is left inside its border. On COSMIC they follow the Round, Slightly round or Square style. The gear menu can also keep the corners always rounded or always square.
+- The window has square corners where a tiling window manager holds it, so no gap is left inside its border. On COSMIC they follow the Round, Slightly round or Square style.
 
 ### Accessibility
 

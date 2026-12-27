@@ -115,8 +115,6 @@ export type ResolvedTheme = "light" | "dark";
 /** Visual style: Cascade's own look, GNOME (Adwaita), Plasma (Breeze), or match the running desktop. */
 /** "system" = Match desktop: the user's own desktop colors, icons and fonts. */
 export type StylePreference = "system" | "cascade";
-/** Corners of the window: "auto" = like the desktop's windows, and square in tiling window managers. */
-export type CornerPreference = "auto" | "round" | "square";
 /** The look actually applied: Cascade's, or GNOME/Plasma shapes for Match desktop. */
 export type ResolvedStyle = "cascade" | "adwaita" | "breeze";
 export type ThemeMode = ResolvedTheme;

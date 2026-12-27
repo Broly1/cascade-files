@@ -32,7 +32,6 @@ import { TraditionalView } from "./components/TraditionalView";
 import type {
   ClipboardState,
   ColumnData,
-  CornerPreference,
   ContextMenuState,
   FolderIcon,
   DialogState,
@@ -62,7 +61,7 @@ import type {
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
 import { cssVarColor } from "./utils/cssColor";
-import { cornersCut, parseCornerPref, windowRadius } from "./utils/corners";
+import { cornersCut, windowRadius } from "./utils/corners";
 import { glassOpacity } from "./utils/glass";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
@@ -126,9 +125,6 @@ export default function App() {
   const [showPreview, setShowPreview] = useState(true);
   const [themePref, setThemePref] = useState<ThemePreference>(readStoredThemePref);
   const [stylePref, setStylePref] = useState<StylePreference>(readStoredStylePref);
-  const [cornerPref, setCornerPref] = useState<CornerPreference>(() =>
-    parseCornerPref(localStorage.getItem("cascade-corners")),
-  );
   const [windowTiled, setWindowTiled] = useState(false);
   const [glassPref, setGlassPref] = useState<boolean | null>(readStoredGlassPref);
   const [glassSupported, setGlassSupported] = useState(false);
@@ -1373,11 +1369,7 @@ export default function App() {
   // The desktop frames the window by its own mode, whatever the one chosen in Cascade.
   const desktopPalette = systemTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
   const cut = cornersCut(systemPrefs.windowClip, windowTiled, glassSupported);
-  const ownRadius = windowRadius(cornerPref, windowTiled, desktopPalette?.windowRadius ?? null, cut);
-
-  useEffect(() => {
-    localStorage.setItem("cascade-corners", cornerPref);
-  }, [cornerPref]);
+  const ownRadius = windowRadius(windowTiled, desktopPalette?.windowRadius ?? null, cut);
 
   useEffect(() => {
     let cancelled = false;
@@ -1881,8 +1873,6 @@ export default function App() {
         }}
         onThemePref={setThemePref}
         onStylePref={setStylePref}
-        cornerPref={cornerPref}
-        onCornerPref={setCornerPref}
         glassSupported={glassSupported}
         glassEnabled={glassEnabled}
         onToggleGlass={() => setGlassPref(!glassEnabled)}
