@@ -53,6 +53,7 @@ flatpak build-finish "$BUILD_DIR" \
   --socket=fallback-x11 \
   --device=dri \
   --filesystem=host \
+  --filesystem=xdg-run/gvfs \
   --talk-name=org.freedesktop.Flatpak \
   --talk-name=org.gtk.vfs.*
 
