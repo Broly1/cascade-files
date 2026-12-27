@@ -40,6 +40,7 @@
 - `Delete`, cut, copy and drag only act on items you can see: a search no longer leaves hidden items selected.
 - Moving falls back to copy and delete only across disks, and keeps in the source whatever was not copied.
 - Copies, and moves to another disk, keep the dates of files, folders and links, and the attributes programs store in them (`user.*`).
+- A copy only gets its name once it is complete. If Cascade is closed or killed halfway, what is left is a hidden `.cascade-partial-…` item, not a file or folder that looks whole.
 - A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.
 - A Filee conversion can be cancelled.
 - Restore, delete and empty run one at a time, and the list is refreshed even when they fail.

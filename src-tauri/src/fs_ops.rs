@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
 static TRANSFER_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
@@ -908,17 +908,7 @@ pub(crate) fn copy_entries_sync(
     let mut res: Result<(), String> = Ok(());
     for (sp, name) in validated {
         let target = unique_dest_path(dest, &name, copy_label);
-        let mut visited = HashSet::new();
-        if let Err(e) = copy_recursive_inner(
-            &sp,
-            &target,
-            &mut visited,
-            &mut HashSet::new(),
-            &cancel,
-            Some(&mut tracker),
-        )
-        .inspect_err(|e| discard_partial(&target, e))
-        {
+        if let Err(e) = copy_item(&sp, &target, &cancel, Some(&mut tracker)) {
             res = Err(e);
             break;
         }
@@ -1031,12 +1021,78 @@ pub fn parse_trashinfo_path(content: &str, home: &Path) -> Option<PathBuf> {
     Some(if p.is_absolute() { p } else { home.join(p) })
 }
 
-/// Tira o que uma cópia interrompida deixou no destino, que era um caminho livre.
-fn discard_partial(target: &Path, error: &str) {
-    // "Já existe" quer dizer que o que está lá não é nosso.
-    if error != String::from(UserError::NameTaken) {
-        remove(target, ReadOnly::Unlock);
+/// Um caminho livre e escondido ao lado de `target`, para a cópia que ainda não terminou.
+fn partial_path(target: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".cascade-partial-{}-{started}-{n}", std::process::id());
+        let path = target.with_file_name(name);
+        if !is_taken(&path) {
+            return path;
+        }
     }
+}
+
+/// Dá a `from` o nome `to`, sem nunca escrever por cima do que já esteja lá.
+fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    let (Ok(old), Ok(new)) = (
+        CString::new(from.as_os_str().as_bytes()),
+        CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    // SAFETY: os dois caminhos terminam em NUL e vivem até o fim da chamada.
+    let done = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            old.as_ptr(),
+            libc::AT_FDCWD,
+            new.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        // Nem todo sistema de arquivos sabe recusar sozinho um nome em uso.
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) if !is_taken(to) => fs::rename(from, to),
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {
+            Err(io::Error::from_raw_os_error(libc::EEXIST))
+        }
+        _ => Err(error),
+    }
+}
+
+/// Copia um item e só lhe dá o nome final quando está completo: se o programa for
+/// encerrado no meio, o que sobra não passa por uma cópia inteira.
+fn copy_item(
+    src: &Path,
+    dst: &Path,
+    cancel: &AtomicBool,
+    tracker: Option<&mut TransferTracker<'_>>,
+) -> Result<HashSet<Stamp>, String> {
+    let partial = partial_path(dst);
+    let mut copied = HashSet::new();
+    copy_recursive_inner(
+        src,
+        &partial,
+        &mut HashSet::new(),
+        &mut copied,
+        cancel,
+        tracker,
+    )
+    .and_then(|()| rename_to_free(&partial, dst).map_err(io_error))
+    .inspect_err(|_| {
+        remove(&partial, ReadOnly::Unlock);
+    })?;
+    Ok(copied)
 }
 
 /// Apaga a origem depois de copiá-la para outro disco.
@@ -1061,10 +1117,7 @@ fn move_path_with_progress(
         Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(io_error(e)),
         Err(_) => {}
     }
-    let mut visited = HashSet::new();
-    let mut copied = HashSet::new();
-    copy_recursive_inner(src, dst, &mut visited, &mut copied, cancel, tracker)
-        .inspect_err(|e| discard_partial(dst, e))?;
+    let copied = copy_item(src, dst, cancel, tracker)?;
     remove_moved(src, &copied)
 }
 
@@ -1900,6 +1953,51 @@ mod tests {
         };
         value.truncate(usize::try_from(size).unwrap_or(0));
         value
+    }
+
+    #[test]
+    fn a_copy_only_gets_its_name_when_it_is_complete() {
+        let d = TestDir::new("copy-partial");
+        write(d.join("src/a"), 3);
+        write(d.join("src/locked/b"), 3);
+        chmod(&d.join("src/locked"), 0o500);
+        chmod(&d.join("src"), 0o500);
+        fs::create_dir(d.join("out")).unwrap();
+        let names = || -> Vec<OsString> {
+            let items = fs::read_dir(d.join("out")).unwrap();
+            items.map(|item| item.unwrap().file_name()).collect()
+        };
+        let cancel = AtomicBool::new(false);
+        let target = d.join("out/src");
+        let partial = partial_path(&target);
+        assert_eq!(partial.parent(), target.parent());
+        assert!(
+            partial
+                .file_name()
+                .unwrap()
+                .as_bytes()
+                .starts_with(b".cascade-partial-")
+        );
+
+        // Também uma pasta só de leitura recebe o nome final.
+        copy_item(&d.join("src"), &target, &cancel, None).unwrap();
+        assert_eq!(names(), ["src"]);
+        assert_eq!(fs::read(target.join("locked/b")).unwrap(), [1u8; 3]);
+        assert_eq!(mode_of(&target), 0o500);
+
+        // Com o nome já em uso, o que está lá fica e a cópia não deixa sobra.
+        let error = copy_item(&d.join("src/a"), &target, &cancel, None).unwrap_err();
+        assert_eq!(error, String::from(UserError::NameTaken));
+        assert_eq!(names(), ["src"]);
+        assert!(target.join("locked/b").exists());
+
+        // Nem a que falha no meio, mesmo com pastas só de leitura já copiadas.
+        cancel.store(true, Ordering::Relaxed);
+        assert!(copy_item(&d.join("src"), &d.join("out/other"), &cancel, None).is_err());
+        assert_eq!(names(), ["src"]);
+        for path in ["src", "src/locked", "out/src", "out/src/locked"] {
+            chmod(&d.join(path), 0o700);
+        }
     }
 
     #[test]
