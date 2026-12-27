@@ -15,8 +15,7 @@ use crate::paths::{APP_FOLDER, cache_home, config_home, data_home, home_dir};
 use crate::safe_fs::delete::Deleted;
 use crate::safe_fs::errors::{drop_missing, issue};
 use crate::safe_fs::fsutil::{current_uid, dir_entries};
-use crate::safe_fs::mounts;
-use crate::safe_fs::trash::Trash;
+use crate::safe_fs::trash::{self, Trash};
 use caches::{clean_cache_parts, lossless_id, measure_cache_parts};
 use category::Category;
 use measure::{Size, Total, measure_entry, measure_system};
@@ -55,7 +54,7 @@ impl Dirs {
             config: config_home().join(APP_FOLDER),
             var_app: home.join(".var/app"),
             tmp: "/tmp".into(),
-            disks: mounts::disks(),
+            disks: trash::disks(),
             system: "/".into(),
             home,
         }

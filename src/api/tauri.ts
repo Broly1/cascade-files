@@ -53,6 +53,7 @@ export const api = {
     invoke<string[]>("restore_from_trash", { paths, copyLabel }),
   deleteWithoutTrash: (paths: string[]) => invoke<FsIssue[]>("delete_without_trash", { paths }),
   deletePermanently: (paths: string[]) => invoke<FsIssue[]>("delete_permanently", { paths }),
+  waitTrashDisks: () => invoke<{ arrived: boolean; silent: string[] }>("wait_trash_disks"),
   emptyTrash: () => invoke<FsIssue[]>("empty_trash"),
   getDiskSpace: (path: string) => invoke<SpaceInfo>("get_disk_space", { path }),
   getSidebarPlaces: () => invoke<SidebarPlace[]>("get_sidebar_places"),

@@ -1,11 +1,13 @@
 //! Os discos montados, onde pode haver uma Lixeira.
 
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Sistemas do kernel e do ambiente, onde ninguém guarda arquivos.
 const VIRTUAL: &[&str] = &[
@@ -37,8 +39,10 @@ const VIRTUAL: &[&str] = &[
 ];
 
 /// Um servidor que sumiu pode prender para sempre quem pergunta por um arquivo.
-const NETWORK: &[&str] = &["9p", "afs", "ceph", "cifs", "ncpfs", "nfs", "nfs4", "smb3"];
-const NETWORK_PATIENCE: Duration = Duration::from_millis(800);
+const REMOTE: &[&str] = &["9p", "afs", "ceph", "cifs", "ncpfs", "nfs", "nfs4", "smb3"];
+const QUICK: Duration = Duration::from_millis(800);
+/// Um disco que dormia, ou uma rede ruim, pode levar alguns segundos.
+const SLOW: Duration = Duration::from_secs(10);
 
 /// Os caminhos do mountinfo trazem espaços e afins como `\040`.
 fn unescape(field: &[u8]) -> PathBuf {
@@ -75,37 +79,178 @@ fn parse(mountinfo: &[u8]) -> Vec<(PathBuf, String)> {
     mountinfo.split(|b| *b == b'\n').filter_map(mount).collect()
 }
 
-fn answers(point: &Path) -> bool {
-    let (tx, rx) = mpsc::channel();
-    let point = point.to_path_buf();
-    std::thread::spawn(move || {
-        let _ = tx.send(fs::metadata(point).is_ok());
-    });
-    rx.recv_timeout(NETWORK_PATIENCE).unwrap_or(false)
+/// Uma pergunta em andamento a um disco, e o que ele respondeu.
+struct Question<A> {
+    answer: Mutex<Option<A>>,
+    answered: Condvar,
 }
 
-/// Onde há discos montados agora. Lido a cada vez, para notar um pendrive novo.
-pub(crate) fn disks() -> Vec<PathBuf> {
-    let Ok(mountinfo) = fs::read("/proc/self/mountinfo") else {
-        return Vec::new();
-    };
-    parse(&mountinfo)
-        .into_iter()
+impl<A: Clone> Question<A> {
+    /// A resposta, ou `None` se não veio até `deadline`.
+    fn wait(&self, deadline: Instant) -> Option<A> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let answer = lock(&self.answer);
+        let waited = self
+            .answered
+            .wait_timeout_while(answer, left, |answer| answer.is_none());
+        waited.unwrap_or_else(PoisonError::into_inner).0.clone()
+    }
+}
+
+/// Os discos de rede. A pergunta faz numa thread à parte tudo o que lê o disco, e só o
+/// que ela traz é usado: conferir antes e ler depois não basta, pois o sistema pode
+/// responder de memória por um servidor que já sumiu.
+pub(crate) struct Network<A> {
+    /// Um servidor mudo prende quem pergunta: há no máximo uma pergunta por disco.
+    asking: Mutex<HashMap<PathBuf, Arc<Question<A>>>>,
+    /// Os que responderam da última vez. Por eles vale esperar mais.
+    awake: Mutex<HashSet<PathBuf>>,
+}
+
+impl<A> Default for Network<A> {
+    fn default() -> Self {
+        Self {
+            asking: Mutex::default(),
+            awake: Mutex::default(),
+        }
+    }
+}
+
+/// O que se soube ao esperar os discos que faltavam na lista.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitedDisks {
+    /// Algum respondeu: a lista precisa ser refeita.
+    pub arrived: bool,
+    /// Os nomes dos que continuam sem responder.
+    pub silent: Vec<String>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<A: Clone + Send + 'static> Network<A> {
+    fn ask(self: &Arc<Self>, point: &Path, look: fn(&Path) -> A) -> Arc<Question<A>> {
+        let mut asking = lock(&self.asking);
+        if let Some(question) = asking.get(point) {
+            return question.clone();
+        }
+        let question = Arc::new(Question {
+            answer: Mutex::new(None),
+            answered: Condvar::new(),
+        });
+        asking.insert(point.to_path_buf(), question.clone());
+        let (network, asked, point) = (self.clone(), question.clone(), point.to_path_buf());
+        std::thread::spawn(move || {
+            let answer = look(&point);
+            // Sai da lista antes de responder: quem ouvir já pode perguntar de novo.
+            lock(&network.asking).remove(&point);
+            *lock(&asked.answer) = Some(answer);
+            asked.answered.notify_all();
+        });
+        question
+    }
+
+    /// Pergunta a todos ao mesmo tempo e devolve a resposta de cada um.
+    fn ask_all(
+        self: &Arc<Self>,
+        points: &[PathBuf],
+        patience: impl Fn(bool) -> Duration,
+        look: fn(&Path) -> A,
+    ) -> Vec<Option<A>> {
+        let start = Instant::now();
+        let asked: Vec<_> = points
+            .iter()
+            .map(|point| {
+                let deadline = start + patience(lock(&self.awake).contains(point));
+                (point, self.ask(point, look), deadline)
+            })
+            .collect();
+        asked
+            .into_iter()
+            .map(|(point, question, deadline)| {
+                let answer = question.wait(deadline);
+                if answer.is_some() {
+                    lock(&self.awake).insert(point.clone());
+                } else {
+                    lock(&self.awake).remove(point);
+                }
+                answer
+            })
+            .collect()
+    }
+
+    /// As respostas dos que respondem logo, ou que já responderam antes e só são lentos.
+    pub(crate) fn ready(
+        self: &Arc<Self>,
+        points: &[PathBuf],
+        look: fn(&Path) -> A,
+    ) -> Vec<(PathBuf, A)> {
+        let patience = |awake| if awake { SLOW } else { QUICK };
+        let answers = self.ask_all(points, patience, look);
+        let ready = points.iter().zip(answers);
+        ready
+            .filter_map(|(point, answer)| Some((point.clone(), answer?)))
+            .collect()
+    }
+
+    /// Dá mais tempo aos que ficaram de fora de `ready`.
+    pub(crate) fn wait_missing(
+        self: &Arc<Self>,
+        points: &[PathBuf],
+        look: fn(&Path) -> A,
+    ) -> WaitedDisks {
+        let missing: Vec<PathBuf> = {
+            let awake = lock(&self.awake);
+            let missing = points.iter().filter(|point| !awake.contains(*point));
+            missing.cloned().collect()
+        };
+        let mut waited = WaitedDisks::default();
+        let answers = self.ask_all(&missing, |_| SLOW, look);
+        for (point, answer) in missing.iter().zip(answers) {
+            if answer.is_some() {
+                waited.arrived = true;
+            } else {
+                let name = point.file_name().unwrap_or(point.as_os_str());
+                waited.silent.push(name.to_string_lossy().to_string());
+            }
+        }
+        waited
+    }
+}
+
+/// Os pontos de montagem de discos, separados pelo risco de não responderem.
+#[derive(Default)]
+pub(crate) struct Mounted {
+    pub(crate) local: Vec<PathBuf>,
+    pub(crate) remote: Vec<PathBuf>,
+}
+
+/// Lido a cada vez, para notar um pendrive novo.
+pub(crate) fn mounted() -> Mounted {
+    let mut mounted = Mounted::default();
+    let mountinfo = fs::read("/proc/self/mountinfo").unwrap_or_default();
+    for (point, kind) in parse(&mountinfo) {
         // No Flatpak, /run/host repete as pastas do sistema.
-        .filter(|(point, kind)| {
-            !VIRTUAL.contains(&kind.as_str()) && !point.starts_with("/run/host")
-        })
-        .filter(|(point, kind)| {
-            let remote = NETWORK.contains(&kind.as_str()) || kind.starts_with("fuse.");
-            !remote || answers(point)
-        })
-        .map(|(point, _)| point)
-        .collect()
+        if VIRTUAL.contains(&kind.as_str()) || point.starts_with("/run/host") {
+            continue;
+        }
+        if REMOTE.contains(&kind.as_str()) || kind.starts_with("fuse.") {
+            mounted.remote.push(point);
+        } else {
+            mounted.local.push(point);
+        }
+    }
+    mounted
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, parse, unescape};
+    use super::{Network, Path, PathBuf, parse, unescape};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn mount_points_are_read_with_their_odd_characters() {
@@ -118,5 +263,55 @@ mod tests {
         assert_eq!(kinds, ["btrfs", "ntfs3", "proc"]);
         assert_eq!(found[1].0, Path::new("/run/media/me/My Disk\\x"));
         assert_eq!(unescape(b"/a\\04"), Path::new("/a\\04"));
+    }
+
+    #[test]
+    fn a_silent_server_neither_holds_the_list_nor_is_forgotten() {
+        static SERVER: Mutex<()> = Mutex::new(());
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn look(point: &Path) -> String {
+            if point.ends_with("nas") {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                drop(SERVER.lock());
+            }
+            format!("files of {}", point.display())
+        }
+        let network = Arc::new(Network::default());
+        let points = ["/net/fast", "/net/nas"].map(PathBuf::from);
+        let ready = || -> Vec<String> {
+            let ready = network.ready(&points, look);
+            ready.into_iter().map(|(_, files)| files).collect()
+        };
+
+        // O servidor não responde: a lista sai logo, com o que há.
+        let stuck = SERVER.lock().unwrap();
+        let start = Instant::now();
+        assert_eq!(ready(), ["files of /net/fast"]);
+        assert_eq!(ready(), ["files of /net/fast"]);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // E não se acumulam perguntas presas.
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+
+        // Volta a responder: quem esperava fica sabendo, e a lista seguinte o inclui.
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| network.wait_missing(&points, look));
+            std::thread::sleep(Duration::from_millis(50));
+            drop(stuck);
+            let waited = waiting.join().unwrap();
+            assert!(waited.arrived && waited.silent.is_empty(), "{waited:?}");
+        });
+        assert_eq!(ready(), ["files of /net/fast", "files of /net/nas"]);
+        // Ninguém mais falta.
+        let nothing = network.wait_missing(&points, look);
+        assert!(!nothing.arrived && nothing.silent.is_empty());
+
+        // Um disco lento que já respondeu ganha mais tempo.
+        let slow = SERVER.lock().unwrap();
+        std::thread::scope(|scope| {
+            let listing = scope.spawn(ready);
+            std::thread::sleep(Duration::from_millis(1200));
+            drop(slow);
+            assert_eq!(listing.join().unwrap().len(), 2);
+        });
     }
 }

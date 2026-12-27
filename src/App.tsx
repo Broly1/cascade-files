@@ -12,6 +12,7 @@ import { clearThumbCache } from "./components/FileIcon";
 import { IssuesDialog } from "./components/IssuesDialog";
 import { useCleaner } from "./hooks/useCleaner";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { useSilentDisks } from "./hooks/useSilentDisks";
 import { useTrash } from "./hooks/useTrash";
 import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
@@ -951,6 +952,8 @@ export default function App() {
     reload: reloadColumns,
     askDelete: (entries) => setDialog({ type: "confirmDeleteWithoutTrash", entries }),
   });
+
+  const silentDisks = useSilentDisks(inTrash, reloadColumns);
 
   const trashEntries = async (entries: FileEntry[] = selectedEntries) => {
     if (entries.length && !inTrash) await trash.moveToTrash(entries);
@@ -1934,7 +1937,11 @@ export default function App() {
           )}
           {inTrash && (
             <div className="trash-banner">
-              <span>{t("itemsInTrash")}</span>
+              <span role="status">
+                {silentDisks.length
+                  ? t("trashDisksSilent", { names: silentDisks.join(", ") })
+                  : t("itemsInTrash")}
+              </span>
               <div className="trash-actions">
                 {selectedEntries.length > 0 && (
                   <button className="btn sm" disabled={trash.busy} onClick={() => void restoreEntries()}>

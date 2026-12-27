@@ -6,8 +6,9 @@ use super::fsutil::{
     current_uid, dir_entries, dir_refusal, fd_path, is_gone, is_symlink, is_writable_dir,
     open_dir_nofollow,
 };
-use super::mounts;
-use crate::models::{FsIssue, IssueKind};
+use super::mounts::{self, Network, WaitedDisks};
+use crate::fs_ops::read_dir_entries;
+use crate::models::{FileEntry, FsIssue, IssueKind};
 use crate::paths::data_home;
 use crate::user_error::UserError;
 use std::collections::HashSet;
@@ -15,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 /// Quem manda um arquivo para a Lixeira grava o `.trashinfo` antes de movê-lo. Até
@@ -28,10 +29,68 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[derive(Clone)]
 pub(crate) struct Trash {
     base: PathBuf,
     /// A raiz do disco, se não é a Lixeira da pasta pessoal.
     disk: Option<PathBuf>,
+    /// (dispositivo, inode) de `base`, para reconhecer a mesma Lixeira em dois lugares.
+    id: Option<(u64, u64)>,
+}
+
+/// Uma Lixeira e o que há nela.
+#[derive(Clone)]
+pub(crate) struct Listed {
+    pub(crate) trash: Trash,
+    pub(crate) entries: Result<Vec<FileEntry>, String>,
+}
+
+impl Listed {
+    pub(crate) fn read(trash: Trash) -> Self {
+        let dir = trash.files();
+        let entries = if dir.exists() {
+            read_dir_entries(&dir, true)
+        } else {
+            Ok(Vec::new())
+        };
+        Self { trash, entries }
+    }
+
+    /// A da pasta pessoal, sempre a primeira, e as dos discos que respondem agora.
+    pub(crate) fn all() -> Vec<Self> {
+        let mounted = mounts::mounted();
+        let disks = Trash::with_disks(Trash::current(), &mounted.local);
+        let mut all: Vec<Self> = disks.into_iter().map(Self::read).collect();
+        let answers = network().ready(&mounted.remote, look);
+        all.extend(answers.into_iter().flat_map(|(_, listed)| listed));
+        let mut seen = HashSet::new();
+        all.retain(|listed| listed.trash.is_new(&mut seen));
+        all
+    }
+}
+
+/// Tudo o que se lê de um disco de rede, feito de uma vez.
+fn look(disk: &Path) -> Vec<Listed> {
+    let trashes = on_disk(disk, current_uid()).into_iter();
+    trashes.map(Listed::read).collect()
+}
+
+fn network() -> &'static Arc<Network<Vec<Listed>>> {
+    static NETWORK: LazyLock<Arc<Network<Vec<Listed>>>> = LazyLock::new(Arc::default);
+    &NETWORK
+}
+
+/// Espera os discos de rede que ficaram de fora da lista.
+pub(crate) fn wait_missing() -> WaitedDisks {
+    network().wait_missing(&mounts::mounted().remote, look)
+}
+
+/// Os discos montados que respondem agora.
+pub(crate) fn disks() -> Vec<PathBuf> {
+    let mounted = mounts::mounted();
+    let answers = network().ready(&mounted.remote, look).into_iter();
+    let remote = answers.map(|(point, _)| point);
+    mounted.local.into_iter().chain(remote).collect()
 }
 
 /// Uma pasta de verdade, e não um link, em que podemos mexer.
@@ -55,6 +114,9 @@ fn on_disk(disk: &Path, uid: u32) -> Vec<Trash> {
             is_own_dir(base) && is_own_dir(&base.join("files")) && is_own_dir(&base.join("info"))
         })
         .map(|base| Trash {
+            id: fs::metadata(&base)
+                .ok()
+                .map(|meta| (meta.dev(), meta.ino())),
             base,
             disk: Some(disk.to_path_buf()),
         })
@@ -63,7 +125,12 @@ fn on_disk(disk: &Path, uid: u32) -> Vec<Trash> {
 
 impl Trash {
     pub(crate) fn new(base: PathBuf) -> Self {
-        Self { base, disk: None }
+        let id = fs::metadata(&base).ok();
+        Self {
+            id: id.map(|meta| (meta.dev(), meta.ino())),
+            base,
+            disk: None,
+        }
     }
 
     pub(crate) fn current() -> Self {
@@ -76,16 +143,19 @@ impl Trash {
         let mut seen = HashSet::new();
         let mut all = vec![home];
         all.extend(disks.iter().flat_map(|disk| on_disk(disk, current_uid())));
-        all.retain(|trash| match fs::metadata(&trash.base) {
-            Ok(meta) => seen.insert((meta.dev(), meta.ino())),
-            Err(_) => trash.disk.is_none(),
-        });
+        all.retain(|trash| trash.is_new(&mut seen));
         all
     }
 
-    /// A Lixeira da pasta pessoal, sempre a primeira, e as dos discos montados agora.
+    /// A da pasta pessoal pode ainda não existir; a de um disco, não.
+    fn is_new(&self, seen: &mut HashSet<(u64, u64)>) -> bool {
+        self.id.map_or(self.disk.is_none(), |id| seen.insert(id))
+    }
+
+    /// As mesmas de `Listed::all`.
     pub(crate) fn all() -> Vec<Self> {
-        Self::with_disks(Self::current(), &mounts::disks())
+        let all = Listed::all().into_iter();
+        all.map(|listed| listed.trash).collect()
     }
 
     /// De onde veio o item cujo `.trashinfo` diz `path`. Num disco, o caminho parte da

@@ -3,7 +3,8 @@ use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
 use crate::safe_fs::delete::{ReadOnly, Stamp, remove, remove_copied, stamp};
 use crate::safe_fs::fsutil::{is_gone, is_writable_dir};
-use crate::safe_fs::trash::Trash;
+use crate::safe_fs::mounts::WaitedDisks;
+use crate::safe_fs::trash::{self, Listed, Trash};
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsStr, OsString};
@@ -164,7 +165,7 @@ pub(crate) fn sort_entries(entries: &mut [FileEntry]) {
     });
 }
 
-fn read_dir_entries(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
+pub(crate) fn read_dir_entries(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
     let rd = fs::read_dir(dir).map_err(io_error)?;
     let mut out = Vec::new();
     for item in rd.flatten() {
@@ -241,14 +242,10 @@ pub async fn list_directory(path: String, show_hidden: bool) -> Result<Vec<FileE
 }
 
 /// O que há em todas as Lixeiras, junto. Um disco com problema não esconde os demais.
-fn list_trash(trashes: &[Trash]) -> Result<Vec<FileEntry>, String> {
+fn list_trash(trashes: Vec<Listed>) -> Result<Vec<FileEntry>, String> {
     let mut entries = Vec::new();
-    for (i, trash) in trashes.iter().enumerate() {
-        let dir = trash.files();
-        if !dir.exists() {
-            continue;
-        }
-        match read_dir_entries(&dir, true) {
+    for (i, trash) in trashes.into_iter().enumerate() {
+        match trash.entries {
             Ok(found) => entries.extend(found),
             // A primeira é a da pasta pessoal.
             Err(e) if i == 0 => return Err(e),
@@ -262,7 +259,7 @@ fn list_trash(trashes: &[Trash]) -> Result<Vec<FileEntry>, String> {
 fn list_directory_sync(path: String, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
     match path.as_str() {
         RECENT_PATH => list_recent(),
-        TRASH_PATH => list_trash(&Trash::all()),
+        TRASH_PATH => list_trash(Listed::all()),
         _ => read_dir_entries(Path::new(&path), show_hidden),
     }
 }
@@ -1038,6 +1035,14 @@ pub async fn delete_without_trash(paths: Vec<String>) -> Result<Vec<FsIssue>, St
     tauri::async_runtime::spawn_blocking(move || delete_away_from_home(&paths, home_device()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Espera os discos de rede que não responderam a tempo de entrar na lista da Lixeira.
+#[tauri::command]
+pub async fn wait_trash_disks() -> Result<WaitedDisks, String> {
+    tauri::async_runtime::spawn_blocking(trash::wait_missing)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Devolve o que ficou porque ali não há Lixeira; a interface oferece apagar de vez.
@@ -2283,7 +2288,7 @@ mod tests {
         }
         let trashes = Trash::with_disks(Trash::new(d.join("Trash")), &[d.join("usb")]);
         let shown = || -> Vec<String> {
-            let entries = list_trash(&trashes).unwrap();
+            let entries = list_trash(trashes.iter().cloned().map(Listed::read).collect()).unwrap();
             entries.into_iter().map(|entry| entry.name).collect()
         };
         assert_eq!(shown(), ["evil", "home.txt", "old", "photo.jpg"]);
