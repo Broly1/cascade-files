@@ -247,6 +247,7 @@ export type IssueKind =
   | "needsRoot"
   | "otherDevice"
   | "linkedTrash"
+  | "silent"
   | "ambiguousName"
   | "notice"
   | "other";

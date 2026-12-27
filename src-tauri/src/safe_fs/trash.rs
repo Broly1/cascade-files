@@ -92,12 +92,15 @@ pub(crate) fn wait_missing() -> WaitedDisks {
     network().wait_missing(&mounts::mounted().remote, look)
 }
 
-/// Os discos montados que respondem agora.
-pub(crate) fn disks() -> Vec<PathBuf> {
+/// As Lixeiras dos discos que respondem, e os discos que não respondem. As de rede são as
+/// que a pergunta achou: procurá-las de novo aqui poderia prender quem chama.
+pub(crate) fn elsewhere() -> (Vec<Trash>, Vec<PathBuf>) {
     let mounted = mounts::mounted();
-    let answers = network().ready(&mounted.remote, look).into_iter();
-    let remote = answers.map(|(point, _)| point);
-    mounted.local.into_iter().chain(remote).collect()
+    let (answers, silent) = network().sort_out(&mounted.remote, look);
+    let local = mounted.local.iter();
+    let local = local.flat_map(|disk| on_disk(disk, current_uid()));
+    let remote = answers.into_iter().flatten().map(|listed| listed.trash);
+    (local.chain(remote).collect(), silent)
 }
 
 /// Uma pasta de verdade, e não um link, em que podemos mexer.
@@ -107,7 +110,7 @@ fn is_own_dir(path: &Path) -> bool {
 
 /// As Lixeiras de um disco, pelas regras do freedesktop.org, com os mesmos cuidados do
 /// Dolphin: um disco de outra pessoa pode trazer links para pastas nossas.
-fn on_disk(disk: &Path, uid: u32) -> Vec<Trash> {
+pub(crate) fn on_disk(disk: &Path, uid: u32) -> Vec<Trash> {
     let shared = disk.join(".Trash");
     // A pasta comum a todos só vale com o "sticky bit", que impede um de apagar o do outro.
     let sticky = fs::symlink_metadata(&shared)
@@ -147,9 +150,15 @@ impl Trash {
     /// `home` e as Lixeiras de `disks`, cada uma uma vez: o mesmo disco pode estar
     /// montado em dois lugares.
     pub(crate) fn with_disks(home: Self, disks: &[PathBuf]) -> Vec<Self> {
+        let others = disks.iter().flat_map(|disk| on_disk(disk, current_uid()));
+        Self::once(home, others)
+    }
+
+    /// `home` e `others`, cada uma uma vez.
+    pub(crate) fn once(home: Self, others: impl IntoIterator<Item = Self>) -> Vec<Self> {
         let mut seen = HashSet::new();
         let mut all = vec![home];
-        all.extend(disks.iter().flat_map(|disk| on_disk(disk, current_uid())));
+        all.extend(others);
         all.retain(|trash| trash.is_new(&mut seen));
         all
     }

@@ -46,7 +46,7 @@
 - A Filee conversion can be cancelled.
 - The Trash also shows, restores and empties what was deleted on other connected disks, such as a USB drive. The cleaner counts it too.
 - Where there is no Trash, such as some network folders, Cascade asks whether to delete permanently instead of only failing.
-- A network drive that is slow to answer no longer goes missing from the Trash: its items appear once it answers, and until then the Trash says which drive is silent.
+- A network drive that is slow to answer no longer goes missing from the Trash: its items appear once it answers, and until then the Trash and the cleaner say which drive is silent.
 - Flatpak: network folders opened through GNOME (gvfs) can now be used.
 - When an item cannot be moved to the Trash, the message includes the reason the system gave.
 - Restore, delete and empty run one at a time, and the list is refreshed even when they fail.

@@ -15,6 +15,7 @@ const reasons: Record<IssueKind, TranslationKey> = {
   needsRoot: "issueNeedsRoot",
   otherDevice: "issueOtherDevice",
   linkedTrash: "issueLinkedTrash",
+  silent: "issueSilent",
   ambiguousName: "issueAmbiguousName",
   notice: "issueNotice",
   other: "issueOther",

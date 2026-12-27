@@ -13,7 +13,7 @@ mod tests;
 use crate::models::{CleanerCategory, CleanerPart, CleanerResult, FsIssue, IssueKind};
 use crate::paths::{APP_FOLDER, cache_home, config_home, data_home, home_dir};
 use crate::safe_fs::delete::Deleted;
-use crate::safe_fs::errors::{drop_missing, issue};
+use crate::safe_fs::errors::{drop_missing, issue, path_issue};
 use crate::safe_fs::fsutil::{current_uid, dir_entries};
 use crate::safe_fs::trash::{self, Trash};
 use caches::{clean_cache_parts, lossless_id, measure_cache_parts};
@@ -39,8 +39,10 @@ struct Dirs {
     config: PathBuf,
     var_app: PathBuf,
     tmp: PathBuf,
-    /// Onde há discos montados, cada um com a sua Lixeira.
-    disks: Vec<PathBuf>,
+    /// As Lixeiras dos outros discos.
+    elsewhere: Vec<Trash>,
+    /// Os de rede que não responderam.
+    silent: Vec<PathBuf>,
     /// Raiz das pastas do sistema: "/", ou uma pasta de teste.
     system: PathBuf,
 }
@@ -48,20 +50,23 @@ struct Dirs {
 impl Dirs {
     fn current() -> Self {
         let home = home_dir();
+        let (elsewhere, silent) = trash::elsewhere();
         Self {
             cache: cache_home(),
             data: data_home(),
             config: config_home().join(APP_FOLDER),
             var_app: home.join(".var/app"),
             tmp: "/tmp".into(),
-            disks: trash::disks(),
+            elsewhere,
+            silent,
             system: "/".into(),
             home,
         }
     }
 
     fn trashes(&self) -> Vec<Trash> {
-        Trash::with_disks(Trash::new(self.data.join("Trash")), &self.disks)
+        let home = Trash::new(self.data.join("Trash"));
+        Trash::once(home, self.elsewhere.iter().cloned())
     }
 
     fn system_dirs(&self, category: Category) -> Vec<PathBuf> {
@@ -103,8 +108,12 @@ fn trash_id(name: &OsStr, path: &Path) -> String {
 }
 
 /// Os itens da Lixeira, cada um com o que apagá-lo libera.
-fn scan_trash(trashes: &[Trash]) -> Scanned {
+fn scan_trash(trashes: &[Trash], silent: &[PathBuf]) -> Scanned {
     let mut scanned = Scanned::default();
+    let unheard = silent
+        .iter()
+        .map(|disk| path_issue(IssueKind::Silent, disk));
+    scanned.errors.extend(unheard);
     let mut whole = Total::default();
     let mut items = Vec::new();
     for trash in trashes {
@@ -148,7 +157,7 @@ fn scan_trash(trashes: &[Trash]) -> Scanned {
 /// Analisa uma categoria; `None` se ela não se aplica a este sistema.
 fn scan_category(category: Category, dirs: &Dirs) -> Option<CleanerCategory> {
     let scanned = match category {
-        Category::Trash => scan_trash(&dirs.trashes()),
+        Category::Trash => scan_trash(&dirs.trashes(), &dirs.silent),
         // Só aparece para quem usa ícones personalizados.
         Category::FolderIcons => icons::measure(&dirs.config)?,
         Category::Thumbnails | Category::UserCache | Category::Flatpak => {

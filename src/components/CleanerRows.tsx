@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../i18n";
-import type { CleanerCategory, CleanerCategoryId, CleanerPart } from "../types/files";
+import type { CleanerCategory, CleanerCategoryId, CleanerPart, FsIssue } from "../types/files";
 import { reasonKey } from "../utils/issueReasons";
 import {
   hasNothingToClean,
@@ -27,6 +27,9 @@ import {
 import { boundOf, describeSize } from "../utils/cleanerSize";
 import { formatBytes, INTL_LOCALE } from "../utils/format";
 import { itemsCount } from "../utils/itemsCount";
+
+const diskNames = (issues: FsIssue[]) =>
+  issues.map(({ path }) => path.split("/").pop() || path).join(", ");
 
 const CATEGORY_ICONS: Record<CleanerCategoryId, LucideIcon> = {
   trash: Trash2,
@@ -182,9 +185,11 @@ export function CategoryRow({
       </label>
       {readErrors.length > 0 && (
         <button type="button" className="cleaner-read-err" onClick={() => onShowReadErrors(cat)}>
-          {t(readErrors.every((e) => e.protective) ? "cleanerProtectedCount" : "cleanerReadCount", {
-            count: readErrors.length,
-          })}
+          {readErrors.every((e) => e.kind === "silent")
+            ? t("trashDisksSilent", { names: diskNames(readErrors) })
+            : t(readErrors.every((e) => e.protective && e.kind !== "silent") ? "cleanerProtectedCount" : "cleanerReadCount", {
+                count: readErrors.length,
+              })}
         </button>
       )}
       {cat.byParts && cat.parts.length > 0 && (

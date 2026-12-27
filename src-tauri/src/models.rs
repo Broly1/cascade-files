@@ -266,6 +266,8 @@ pub enum IssueKind {
     OtherDevice,
     /// A Lixeira, ou uma pasta dela, é um link: nada foi apagado.
     LinkedTrash,
+    /// Um disco de rede que não respondeu: o que há nele ficou de fora.
+    Silent,
     /// Dois itens da Lixeira aparecem com o mesmo nome na interface.
     AmbiguousName,
     /// Mensagem de um comando que terminou bem.
@@ -277,7 +279,10 @@ impl IssueKind {
     /// O item ficou no lugar de propósito, para não atingir outra pasta: é aviso, e
     /// não falha.
     pub fn is_protective(self) -> bool {
-        matches!(self, Self::Symlink | Self::OtherDevice | Self::LinkedTrash)
+        matches!(
+            self,
+            Self::Symlink | Self::OtherDevice | Self::LinkedTrash | Self::Silent
+        )
     }
 }
 

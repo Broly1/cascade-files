@@ -52,7 +52,7 @@ export function CleanerView({
   const [nothingLeft, setNothingLeft] = useState(false);
 
   const readErrors = readErrorsFrom ? readErrorsOf(readErrorsFrom) : [];
-  const protectedOnly = readErrors.every((e) => e.protective);
+  const protectedOnly = readErrors.every((e) => e.protective && e.kind !== "silent");
 
   const rescan = () => {
     setNothingLeft(false);

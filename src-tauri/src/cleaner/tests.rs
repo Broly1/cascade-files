@@ -3,6 +3,7 @@ use super::measure::measure_dir;
 use super::root::{Job, root_outcome, root_script};
 use super::*;
 use crate::safe_fs::delete::{ReadOnly, remove};
+use crate::safe_fs::trash::on_disk;
 use crate::test_dir::{TestDir, chmod, write};
 use crate::user_error::UserError;
 use std::cell::Cell;
@@ -27,7 +28,8 @@ fn dirs(root: &Path) -> Dirs {
         var_app: root.join("home/.var/app"),
         tmp: root.join("tmp"),
         // Nunca os discos de quem roda os testes: eles apagam de verdade.
-        disks: Vec::new(),
+        elsewhere: Vec::new(),
+        silent: Vec::new(),
         system: root.join("system"),
     }
 }
@@ -708,11 +710,18 @@ fn full_home(d: &TestDir) -> Dirs {
 fn the_trash_of_another_disk_is_counted_and_emptied_too() {
     let d = TestDir::new("cleaner-disks");
     let mut at = full_home(&d);
-    at.disks = vec![d.join("usb")];
     let base = d.join(format!("usb/.Trash-{}", current_uid()));
     write(base.join("files/c"), 30);
     write(base.join("info/c.trashinfo"), 0);
-    let scanned = scan_trash(&at.trashes());
+    at.elsewhere = on_disk(&d.join("usb"), current_uid());
+    let scanned = scan_trash(&at.trashes(), &[d.join("nas")]);
+    // Um disco mudo é avisado, e não impede os outros.
+    let kinds: Vec<_> = scanned
+        .errors
+        .iter()
+        .map(|e| (e.kind, e.protective))
+        .collect();
+    assert_eq!(kinds, [(IssueKind::Silent, true)]);
     assert_eq!((scanned.size.items, scanned.size.bytes), (2, 50));
     // Só o que foi visto na análise sai.
     write(base.join("files/late"), 1);
@@ -905,7 +914,8 @@ fn typescript_knows_every_issue_kind() {
         UnknownCategory => Some(NeedsRoot),
         NeedsRoot => Some(OtherDevice),
         OtherDevice => Some(LinkedTrash),
-        LinkedTrash => Some(AmbiguousName),
+        LinkedTrash => Some(Silent),
+        Silent => Some(AmbiguousName),
         AmbiguousName => Some(Notice),
         Notice => Some(Other),
         Other => None,

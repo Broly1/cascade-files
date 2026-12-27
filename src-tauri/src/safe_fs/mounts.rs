@@ -226,6 +226,23 @@ impl<A: Clone + Send + 'static> Network<A> {
         answered(points.to_vec(), answers)
     }
 
+    /// As respostas que vêm em alguns segundos, e os que não respondem.
+    pub(crate) fn sort_out(
+        self: &Arc<Self>,
+        points: &[PathBuf],
+        look: fn(&Path) -> A,
+    ) -> (Vec<A>, Vec<PathBuf>) {
+        let (mut ready, mut silent) = (Vec::new(), Vec::new());
+        let answers = self.ask_all(points, |_| KNOWN, look);
+        for (point, answer) in points.iter().zip(answers) {
+            match answer {
+                Some(answer) => ready.push(answer),
+                None => silent.push(point.clone()),
+            }
+        }
+        (ready, silent)
+    }
+
     /// Dá mais tempo aos que ficaram de fora de `ready`.
     pub(crate) fn wait_missing(
         self: &Arc<Self>,
@@ -356,6 +373,9 @@ mod tests {
         assert_eq!(ready(), ["files of /net/fast"]);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!(network.patient(&points, look).len(), 1);
+        let (awake, silent) = network.sort_out(&points, look);
+        assert_eq!(awake, ["files of /net/fast"]);
+        assert_eq!(silent, points[1..]);
         drop(gone);
     }
 }
