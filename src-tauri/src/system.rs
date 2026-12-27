@@ -9,8 +9,8 @@ use crate::models::{
 use crate::paths::{config_file, config_home, home_dir};
 use crate::user_error::UserError;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
@@ -235,83 +235,189 @@ pub async fn list_drives() -> Result<Vec<DriveInfo>, String> {
         .map_err(|e| e.to_string())?
 }
 
-fn list_drives_sync() -> Result<Vec<DriveInfo>, String> {
-    let out = host_command("lsblk")
-        .args([
-            "-J",
-            "-b",
-            "-o",
-            "NAME,LABEL,MOUNTPOINT,SIZE,RM,HOTPLUG,FSTYPE,TYPE",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    let mut flat = Vec::new();
-    if let Some(a) = json.get("blockdevices").and_then(|b| b.as_array()) {
-        walk_lsblk(a, &mut flat);
-    }
+/// Folders that belong to the system: what is mounted there is not a drive to
+/// open. Anything not listed here is shown, so that no disk goes missing.
+const SYSTEM_MOUNTS: [&str; 11] = [
+    "/boot", "/efi", "/etc", "/gnu", "/nix", "/ostree", "/run", "/snap", "/sysroot", "/usr", "/var",
+];
 
-    let df = Command::new("df")
-        .args(["-B1", "--output=target,size,used,avail"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let mut usage: HashMap<String, (u64, u64, u64)> = HashMap::new();
-    for line in String::from_utf8_lossy(&df.stdout).lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 4 {
-            let n = parts.len();
-            let target = parts[..n - 3].join(" ");
-            let nums: Vec<u64> = parts[n - 3..]
-                .iter()
-                .map(|v| v.parse().unwrap_or(0))
-                .collect();
-            usage.insert(target, (nums[0], nums[1], nums[2]));
-        }
-    }
+/// Places inside those folders where people do keep their files.
+const USER_MOUNTS: [&str; 5] = [
+    "/run/media",
+    "/var/home",
+    "/var/media",
+    "/var/mnt",
+    "/var/run/media",
+];
 
-    let mut drives = Vec::new();
-    for n in flat {
-        let mp = jstr(&n, "mountpoint");
-        let fs_type = jstr(&n, "fstype");
-        if mp.is_empty()
-            || mp.starts_with("/boot")
-            || mp.starts_with("/snap")
-            || mp.starts_with("/var/snap")
-            || fs_type == "squashfs"
-            || fs_type == "swap"
-            || mp == "[SWAP]"
-        {
+/// Where the disk with the system is mounted when `/` itself is not on a disk
+/// (Fedora Silverblue, NixOS with `/` in memory).
+const SYSTEM_DISK_MOUNTS: [&str; 3] = ["/sysroot", "/nix", "/nix/store"];
+
+fn is_under(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn is_system_mount(path: &str) -> bool {
+    path.split('/').any(|part| part == ".snapshots")
+        || (SYSTEM_MOUNTS.iter().any(|dir| is_under(path, dir))
+            && !USER_MOUNTS.iter().any(|dir| is_under(path, dir)))
+}
+
+/// Every folder a partition is mounted at. `lsblk` older than 2.37 only knows
+/// one of them.
+fn mounts_of(node: &Value) -> Vec<String> {
+    let mut mounts: Vec<String> = match node.get("mountpoints").and_then(|m| m.as_array()) {
+        Some(all) => all
+            .iter()
+            .filter_map(|m| m.as_str())
+            .map(String::from)
+            .collect(),
+        None => vec![jstr(node, "mountpoint")],
+    };
+    mounts.retain(|m| m.starts_with('/'));
+    mounts.sort();
+    mounts.dedup();
+    mounts
+}
+
+/// One drive to show: what to open, and which mount tells its size.
+struct DriveEntry {
+    node: Value,
+    name: String,
+    mount_point: String,
+    measured_at: String,
+}
+
+/// Which drives to show, judged only by where each partition is mounted, never
+/// by the names of its subvolumes or by its file system.
+fn drive_entries(blockdevices: &[Value]) -> Vec<DriveEntry> {
+    let mut nodes = Vec::new();
+    walk_lsblk(blockdevices, &mut nodes);
+    // A RAID or LVM volume comes once under each of its disks.
+    let mut seen = HashSet::new();
+    nodes.retain(|n| seen.insert(jstr(n, "name")));
+    let disks: Vec<(Value, Vec<String>)> = nodes
+        .into_iter()
+        .filter(|n| !matches!(jstr(n, "fstype").as_str(), "squashfs" | "swap"))
+        .map(|n| {
+            let mounts = mounts_of(&n);
+            (n, mounts)
+        })
+        .collect();
+
+    let holding = |dir: &str| {
+        disks
+            .iter()
+            .position(|(_, mounts)| mounts.iter().any(|m| m == dir))
+    };
+    let system_disk = holding("/").or_else(|| SYSTEM_DISK_MOUNTS.iter().find_map(|d| holding(d)));
+
+    let mut entries = Vec::new();
+    for (i, (node, mounts)) in disks.iter().enumerate() {
+        if system_disk == Some(i) {
+            entries.push(DriveEntry {
+                node: node.clone(),
+                name: "Sistema de Arquivos".to_string(),
+                mount_point: "/".to_string(),
+                // Sorted, so this is `/` whenever the disk is mounted there.
+                measured_at: mounts[0].clone(),
+            });
             continue;
         }
-        let (total, used, avail) =
-            usage
-                .get(&mp)
-                .copied()
-                .unwrap_or((jnum(&n, "size"), 0, jnum(&n, "size")));
-        let label = jstr(&n, "label");
-        let display = if mp == "/" {
-            "Sistema de Arquivos".to_string()
-        } else if !label.is_empty() {
-            label.clone()
-        } else {
-            mp.rsplit('/').next().unwrap_or(&mp).to_string()
-        };
-        drives.push(DriveInfo {
-            name: display,
-            label,
-            removable: jbool(&n, "rm")
-                || jbool(&n, "hotplug")
-                || mp.starts_with("/media/")
-                || mp.starts_with("/run/media/"),
-            device: format!("/dev/{}", jstr(&n, "name")),
-            mount_point: mp,
-            fs_type,
-            total_bytes: total,
-            used_bytes: used,
-            avail_bytes: avail,
-        });
+        let shown: Vec<&String> = mounts.iter().filter(|m| !is_system_mount(m)).collect();
+        // A mount inside another one of the same disk is reached through it.
+        let shown: Vec<&String> = shown
+            .iter()
+            .filter(|m| !shown.iter().any(|other| other != *m && is_under(m, other)))
+            .copied()
+            .collect();
+        let label = jstr(node, "label");
+        for mount in &shown {
+            // Two folders of one disk would both carry its label.
+            let name = if shown.len() == 1 && !label.is_empty() {
+                label.clone()
+            } else {
+                mount.rsplit('/').next().unwrap_or(mount).to_string()
+            };
+            entries.push(DriveEntry {
+                node: node.clone(),
+                name,
+                mount_point: mount.to_string(),
+                measured_at: mount.to_string(),
+            });
+        }
     }
-    Ok(drives)
+    entries
+}
+
+fn list_drives_sync() -> Result<Vec<DriveInfo>, String> {
+    let lsblk = |mounts: &str| {
+        host_command("lsblk")
+            .args(["-J", "-b", "-o"])
+            .arg(format!("NAME,LABEL,{mounts},SIZE,RM,HOTPLUG,FSTYPE,TYPE"))
+            .output()
+            .map_err(|e| e.to_string())
+    };
+    let mut out = lsblk("MOUNTPOINTS")?;
+    if !out.status.success() {
+        out = lsblk("MOUNTPOINT")?;
+    }
+    let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let entries = json
+        .get("blockdevices")
+        .and_then(|b| b.as_array())
+        .map(|b| drive_entries(b))
+        .unwrap_or_default();
+
+    let mut usage: HashMap<String, (u64, u64, u64)> = HashMap::new();
+    if !entries.is_empty() {
+        // Asked of the host: inside the Flatpak, `/` is the sandbox's own.
+        let df = host_command("df")
+            .args(["-B1", "--output=target,size,used,avail", "--"])
+            .args(entries.iter().map(|e| &e.measured_at))
+            .output()
+            .map_err(|e| e.to_string())?;
+        for line in String::from_utf8_lossy(&df.stdout).lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 4 {
+                let n = parts.len();
+                let target = parts[..n - 3].join(" ");
+                let nums: Vec<u64> = parts[n - 3..]
+                    .iter()
+                    .map(|v| v.parse().unwrap_or(0))
+                    .collect();
+                usage.insert(target, (nums[0], nums[1], nums[2]));
+            }
+        }
+    }
+
+    Ok(entries
+        .into_iter()
+        .map(|e| {
+            let n = &e.node;
+            let size = jnum(n, "size");
+            let (total_bytes, used_bytes, avail_bytes) = usage
+                .get(&e.measured_at)
+                .copied()
+                .unwrap_or((size, 0, size));
+            DriveInfo {
+                name: e.name,
+                label: jstr(n, "label"),
+                removable: jbool(n, "rm")
+                    || jbool(n, "hotplug")
+                    || e.mount_point.starts_with("/media/")
+                    || e.mount_point.starts_with("/run/media/"),
+                device: format!("/dev/{}", jstr(n, "name")),
+                mount_point: e.mount_point,
+                fs_type: jstr(n, "fstype"),
+                total_bytes,
+                used_bytes,
+                avail_bytes,
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -3357,6 +3463,8 @@ pub async fn analyze_drive_storage(mount_point: String) -> Result<DriveStorageRe
 
 #[cfg(test)]
 mod tests {
+    use super::{Value, drive_entries};
+
     #[test]
     fn imports_only_supported_folder_icons() {
         let root = std::env::temp_dir().join(format!("cascade-icon-test-{}", std::process::id()));
@@ -3688,6 +3796,143 @@ mod tests {
             clean_font_family("Evil\"; } body {"),
             Some("Evil  body".into())
         );
+    }
+
+    /// `name fstype label mount,mount…`, one partition per line, each on a disk
+    /// of its own; returns `name -> folder [measured at]`.
+    fn drives_of(layout: &[(&str, &str, &str, &[&str])]) -> Vec<String> {
+        let disks: Vec<Value> = layout
+            .iter()
+            .map(|(name, fstype, label, mounts)| {
+                serde_json::json!({
+                    "name": format!("disk-{name}"), "mountpoints": [null], "fstype": null,
+                    "children": [{
+                        "name": name, "fstype": fstype, "label": label, "mountpoints": mounts,
+                    }],
+                })
+            })
+            .collect();
+        drive_entries(&disks)
+            .into_iter()
+            .map(|e| format!("{} -> {} [{}]", e.name, e.mount_point, e.measured_at))
+            .collect()
+    }
+
+    const SYSTEM: &str = "Sistema de Arquivos -> / [/]";
+
+    #[test]
+    fn the_system_disk_is_listed_once_in_any_layout() {
+        // Arch with subvolumes, in the order lsblk gives them.
+        let arch: &[&str] = &["/var/log", "/var/cache/pacman/pkg", "/home", "/"];
+        assert_eq!(
+            drives_of(&[
+                ("sda1", "btrfs", "", &["/run/media/wd-blue"]),
+                ("zram0", "swap", "zram0", &["[SWAP]"]),
+                ("nvme0n1p1", "vfat", "", &["/boot"]),
+                ("nvme0n1p2", "btrfs", "", arch),
+            ]),
+            ["wd-blue -> /run/media/wd-blue [/run/media/wd-blue]", SYSTEM]
+        );
+        // openSUSE.
+        let suse: &[&str] = &[
+            "/var",
+            "/usr/local",
+            "/srv",
+            "/root",
+            "/opt",
+            "/.snapshots",
+            "/",
+        ];
+        assert_eq!(drives_of(&[("sda2", "btrfs", "", suse)]), [SYSTEM]);
+        // A single partition, with the boot one apart.
+        assert_eq!(
+            drives_of(&[
+                ("vda1", "vfat", "", &["/boot/efi"]),
+                ("vda3", "ext4", "root", &["/"]),
+            ]),
+            [SYSTEM]
+        );
+        // Home and the logs on partitions of their own.
+        assert_eq!(
+            drives_of(&[
+                ("sda2", "ext4", "", &["/"]),
+                ("sda3", "ext4", "", &["/home"]),
+                ("sda4", "ext4", "", &["/var/log"]),
+            ]),
+            [SYSTEM, "home -> /home [/home]"]
+        );
+    }
+
+    #[test]
+    fn finds_the_system_disk_when_root_is_not_on_one() {
+        // Fedora Silverblue: `/` is an overlay made from /sysroot.
+        assert_eq!(
+            drives_of(&[
+                ("sda2", "ext4", "", &["/boot"]),
+                (
+                    "sda3",
+                    "btrfs",
+                    "fedora",
+                    &["/var/home", "/var", "/sysroot", "/etc"]
+                ),
+            ]),
+            ["Sistema de Arquivos -> / [/etc]"]
+        );
+        // NixOS with `/` in memory.
+        assert_eq!(
+            drives_of(&[("sda2", "btrfs", "", &["/persist", "/nix", "/home"])]),
+            ["Sistema de Arquivos -> / [/home]"]
+        );
+        // `/` on ZFS, which lsblk does not tell: the other disks still show.
+        assert_eq!(
+            drives_of(&[("sdb1", "ext4", "", &["/data"])]),
+            ["data -> /data [/data]"]
+        );
+    }
+
+    #[test]
+    fn other_disks_show_every_folder_people_would_open() {
+        assert_eq!(
+            drives_of(&[
+                ("sda1", "ext4", "", &["/"]),
+                (
+                    "sdb1",
+                    "btrfs",
+                    "Big",
+                    &["/mnt/games", "/mnt/backup", "/mnt/backup/.snapshots"]
+                ),
+                ("sdc1", "ntfs", "PENDRIVE", &["/run/media/someone/PENDRIVE"]),
+                ("sdd1", "ext4", "", &["/var/mnt/films"]),
+                ("sde1", "ext4", "Media", &["/srv/media", "/srv/media/new"]),
+                ("sdf1", "ext4", "", &["/variety"]),
+            ]),
+            [
+                SYSTEM,
+                "backup -> /mnt/backup [/mnt/backup]",
+                "games -> /mnt/games [/mnt/games]",
+                "PENDRIVE -> /run/media/someone/PENDRIVE [/run/media/someone/PENDRIVE]",
+                "films -> /var/mnt/films [/var/mnt/films]",
+                "Media -> /srv/media [/srv/media]",
+                "variety -> /variety [/variety]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_volume_across_two_disks_is_listed_once_and_old_lsblk_works() {
+        // LVM or RAID: the same volume under both disks, inside encryption.
+        let volume = serde_json::json!({
+            "name": "luks-1", "fstype": "LVM2_member", "mountpoints": [],
+            "children": [{ "name": "vg-root", "fstype": "ext4", "mountpoints": ["/"] }],
+        });
+        let disks = [
+            serde_json::json!({ "name": "sda", "children": [volume.clone()] }),
+            serde_json::json!({ "name": "sdb", "children": [volume] }),
+        ];
+        assert_eq!(drive_entries(&disks).len(), 1);
+        // Before util-linux 2.37 there is a single `mountpoint`.
+        let old = [serde_json::json!({ "name": "sda1", "fstype": "ext4", "mountpoint": "/" })];
+        assert_eq!(drive_entries(&old)[0].mount_point, "/");
     }
 
     #[test]
