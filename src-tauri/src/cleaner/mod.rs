@@ -15,6 +15,7 @@ use crate::paths::{APP_FOLDER, cache_home, config_home, data_home, home_dir};
 use crate::safe_fs::delete::Deleted;
 use crate::safe_fs::errors::{drop_missing, issue};
 use crate::safe_fs::fsutil::{current_uid, dir_entries};
+use crate::safe_fs::mounts;
 use crate::safe_fs::trash::Trash;
 use caches::{clean_cache_parts, lossless_id, measure_cache_parts};
 use category::Category;
@@ -39,6 +40,8 @@ struct Dirs {
     config: PathBuf,
     var_app: PathBuf,
     tmp: PathBuf,
+    /// Onde há discos montados, cada um com a sua Lixeira.
+    disks: Vec<PathBuf>,
     /// Raiz das pastas do sistema: "/", ou uma pasta de teste.
     system: PathBuf,
 }
@@ -52,13 +55,14 @@ impl Dirs {
             config: config_home().join(APP_FOLDER),
             var_app: home.join(".var/app"),
             tmp: "/tmp".into(),
+            disks: mounts::disks(),
             system: "/".into(),
             home,
         }
     }
 
-    fn trash(&self) -> Trash {
-        Trash::new(self.data.join("Trash"))
+    fn trashes(&self) -> Vec<Trash> {
+        Trash::with_disks(Trash::new(self.data.join("Trash")), &self.disks)
     }
 
     fn system_dirs(&self, category: Category) -> Vec<PathBuf> {
@@ -100,14 +104,21 @@ fn trash_id(name: &OsStr, path: &Path) -> String {
 }
 
 /// Os itens da Lixeira, cada um com o que apagá-lo libera.
-fn scan_trash(trash: &Trash) -> Scanned {
+fn scan_trash(trashes: &[Trash]) -> Scanned {
     let mut scanned = Scanned::default();
-    if let Some(issue) = trash.refusal() {
-        scanned.errors.push(issue);
-        return scanned;
-    }
     let mut whole = Total::default();
-    for (name, path) in dir_entries(&trash.files(), &mut scanned.errors) {
+    let mut items = Vec::new();
+    for trash in trashes {
+        match trash.refusal() {
+            Some(issue) => scanned.errors.push(issue),
+            None => items.extend(
+                dir_entries(&trash.files(), &mut scanned.errors)
+                    .into_iter()
+                    .map(|(name, path)| (trash, name, path)),
+            ),
+        }
+    }
+    for (trash, name, path) in items {
         let mut errors = Vec::new();
         let mut total = measure_entry(&path, &mut errors);
         // O .trashinfo só sai junto com o item, então um item preso não o conta.
@@ -138,7 +149,7 @@ fn scan_trash(trash: &Trash) -> Scanned {
 /// Analisa uma categoria; `None` se ela não se aplica a este sistema.
 fn scan_category(category: Category, dirs: &Dirs) -> Option<CleanerCategory> {
     let scanned = match category {
-        Category::Trash => scan_trash(&dirs.trash()),
+        Category::Trash => scan_trash(&dirs.trashes()),
         // Só aparece para quem usa ícones personalizados.
         Category::FolderIcons => icons::measure(&dirs.config)?,
         Category::Thumbnails | Category::UserCache | Category::Flatpak => {
@@ -173,30 +184,38 @@ fn scan_category(category: Category, dirs: &Dirs) -> Option<CleanerCategory> {
 }
 
 /// Apaga da Lixeira só os itens que a pessoa viu: o que chegou depois fica.
-fn clean_trash(trash: &Trash, seen: &[String]) -> Deleted {
-    if let Some(issue) = trash.refusal() {
-        return Deleted::refused(issue);
-    }
+fn clean_trash(trashes: &[Trash], seen: &[String]) -> Deleted {
     if seen.is_empty() {
+        // Uma Lixeira recusada não mostra itens para escolher: o motivo é esse.
+        if let Some(issue) = trashes.iter().find_map(Trash::refusal) {
+            return Deleted::refused(issue);
+        }
         let error = issue(IssueKind::NoSelection, Category::Trash.id(), "");
         return Deleted::refused(error);
     }
     let seen: HashSet<&str> = seen.iter().map(String::as_str).collect();
-    let mut issues = Vec::new();
-    let names: Vec<_> = dir_entries(&trash.files(), &mut issues)
-        .into_iter()
-        .filter(|(name, path)| seen.contains(trash_id(name, path).as_str()))
-        .map(|(name, _)| name)
-        .collect();
-    let mut done = trash.delete(&names);
-    done.issues.extend(issues);
+    let mut done = Deleted::default();
+    for trash in trashes {
+        if let Some(issue) = trash.refusal() {
+            done.absorb(Deleted::refused(issue));
+            continue;
+        }
+        let names: Vec<_> = dir_entries(&trash.files(), &mut done.issues)
+            .into_iter()
+            .filter(|(name, path)| seen.contains(trash_id(name, path).as_str()))
+            .map(|(name, _)| name)
+            .collect();
+        if !names.is_empty() {
+            done.absorb(trash.delete(&names));
+        }
+    }
     done
 }
 
 /// Limpa uma categoria que não pede senha.
 fn clean_category(category: Category, dirs: &Dirs, selected: &[String]) -> Deleted {
     match category {
-        Category::Trash => clean_trash(&dirs.trash(), selected),
+        Category::Trash => clean_trash(&dirs.trashes(), selected),
         Category::FolderIcons => icons::clean(&dirs.config),
         Category::UserTmp => clear_old_user_tmp(&dirs.tmp, current_uid(), SystemTime::now()),
         Category::Thumbnails | Category::UserCache | Category::Flatpak => {

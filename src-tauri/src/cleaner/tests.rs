@@ -26,6 +26,8 @@ fn dirs(root: &Path) -> Dirs {
         config: root.join("home/.config/cascade-files"),
         var_app: root.join("home/.var/app"),
         tmp: root.join("tmp"),
+        // Nunca os discos de quem roda os testes: eles apagam de verdade.
+        disks: Vec::new(),
         system: root.join("system"),
     }
 }
@@ -700,6 +702,24 @@ fn full_home(d: &TestDir) -> Dirs {
     write(at.var_app.join("org.x/cache/c"), 30);
     fs::create_dir_all(&at.tmp).unwrap();
     at
+}
+
+#[test]
+fn the_trash_of_another_disk_is_counted_and_emptied_too() {
+    let d = TestDir::new("cleaner-disks");
+    let mut at = full_home(&d);
+    at.disks = vec![d.join("usb")];
+    let base = d.join(format!("usb/.Trash-{}", current_uid()));
+    write(base.join("files/c"), 30);
+    write(base.join("info/c.trashinfo"), 0);
+    let scanned = scan_trash(&at.trashes());
+    assert_eq!((scanned.size.items, scanned.size.bytes), (2, 50));
+    // Só o que foi visto na análise sai.
+    write(base.join("files/late"), 1);
+    let seen: Vec<String> = scanned.parts.into_iter().map(|part| part.id).collect();
+    assert_eq!(clean_trash(&at.trashes(), &seen).issues, []);
+    assert!(!base.join("files/c").exists() && !at.data.join("Trash/files/b").exists());
+    assert!(base.join("files/late").exists());
 }
 
 fn answer(code: i32, stdout: &[u8]) -> io::Result<Output> {

@@ -239,17 +239,29 @@ pub async fn list_directory(path: String, show_hidden: bool) -> Result<Vec<FileE
         .map_err(|e| e.to_string())?
 }
 
+/// O que há em todas as Lixeiras, junto. Um disco com problema não esconde os demais.
+fn list_trash(trashes: &[Trash]) -> Result<Vec<FileEntry>, String> {
+    let mut entries = Vec::new();
+    for (i, trash) in trashes.iter().enumerate() {
+        let dir = trash.files();
+        if !dir.exists() {
+            continue;
+        }
+        match read_dir_entries(&dir, true) {
+            Ok(found) => entries.extend(found),
+            // A primeira é a da pasta pessoal.
+            Err(e) if i == 0 => return Err(e),
+            Err(_) => {}
+        }
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
 fn list_directory_sync(path: String, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
     match path.as_str() {
         RECENT_PATH => list_recent(),
-        TRASH_PATH => {
-            let dir = Trash::current().files();
-            if dir.exists() {
-                read_dir_entries(&dir, true)
-            } else {
-                Ok(vec![])
-            }
-        }
+        TRASH_PATH => list_trash(&Trash::all()),
         _ => read_dir_entries(Path::new(&path), show_hidden),
     }
 }
@@ -1045,13 +1057,12 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-pub fn parse_trashinfo_path(content: &str, home: &Path) -> Option<PathBuf> {
+/// O caminho gravado num `.trashinfo`: completo, ou a partir da raiz do disco.
+pub fn parse_trashinfo_path(content: &str) -> Option<PathBuf> {
     let raw = content
         .lines()
         .find_map(|l| l.trim().strip_prefix("Path="))?;
-    let decoded = percent_decode(raw);
-    let p = PathBuf::from(&decoded);
-    Some(if p.is_absolute() { p } else { home.join(p) })
+    Some(PathBuf::from(percent_decode(raw)))
 }
 
 /// Um caminho livre e escondido ao lado de `target`, para a cópia que ainda não terminou.
@@ -1286,12 +1297,16 @@ pub async fn move_entries(
     .map_err(|e| e.to_string())?
 }
 
-/// O nome real de cada item, conferindo antes se todos estão na Lixeira.
-fn trash_names(trash: &Trash, paths: &[String]) -> Result<Vec<Result<OsString, FsIssue>>, String> {
+/// Um item pedido: a Lixeira onde está e o nome real, ou por que não se sabe qual é.
+type Trashed<'a> = (&'a Trash, Result<OsString, FsIssue>);
+
+/// A Lixeira e o nome real de cada item, conferindo antes se todos estão em alguma.
+fn trash_names<'a>(trashes: &'a [Trash], paths: &[String]) -> Result<Vec<Trashed<'a>>, String> {
     let mut names = Vec::new();
     for path in paths.iter().map(Path::new) {
-        match path.file_name() {
-            Some(name) if trash.contains(path) => names.push(trash.find(name)),
+        let trash = trashes.iter().find(|trash| trash.contains(path));
+        match (path.file_name(), trash) {
+            (Some(name), Some(trash)) => names.push((trash, trash.find(name))),
             _ => return Err(UserError::NotInTrash.into()),
         }
     }
@@ -1301,7 +1316,9 @@ fn trash_names(trash: &Trash, paths: &[String]) -> Result<Vec<Result<OsString, F
 /// Devolve um item à pasta de onde ele saiu.
 fn restore_item(trash: &Trash, name: &OsStr, copy_label: &str) -> Result<String, String> {
     trash.restore(name, |file, info| {
-        let origin = parse_trashinfo_path(info, &home_dir()).ok_or(UserError::BadRestoreInfo)?;
+        let origin = parse_trashinfo_path(info)
+            .and_then(|path| trash.origin(&path, &home_dir()))
+            .ok_or(UserError::BadRestoreInfo)?;
         let (Some(parent), Some(name)) = (origin.parent(), origin.file_name()) else {
             return Err(UserError::BadRestoreInfo.into());
         };
@@ -1318,12 +1335,11 @@ pub async fn restore_from_trash(
     copy_label: String,
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let trash = Trash::current();
-        trash_names(&trash, &paths)?
+        trash_names(&Trash::all(), &paths)?
             .into_iter()
-            .map(|name| {
+            .map(|(trash, name)| {
                 restore_item(
-                    &trash,
+                    trash,
                     &name.map_err(|_| UserError::AmbiguousName)?,
                     &copy_label,
                 )
@@ -1335,29 +1351,40 @@ pub async fn restore_from_trash(
 }
 
 /// Exclui itens da Lixeira. As falhas vão em código, para a interface traduzir.
-fn delete_items(trash: &Trash, paths: &[String]) -> Result<Vec<FsIssue>, String> {
-    let mut names = Vec::new();
+fn delete_items(trashes: &[Trash], paths: &[String]) -> Result<Vec<FsIssue>, String> {
+    let found = trash_names(trashes, paths)?;
     let mut issues = Vec::new();
-    for name in trash_names(trash, paths)? {
-        match name {
-            Ok(name) => names.push(name),
-            Err(issue) => issues.push(issue),
+    for trash in trashes {
+        let mut names = Vec::new();
+        for (_, name) in found.iter().filter(|(of, _)| std::ptr::eq(*of, trash)) {
+            match name {
+                Ok(name) => names.push(name.clone()),
+                Err(issue) => issues.push(issue.clone()),
+            }
+        }
+        if !names.is_empty() {
+            issues.extend(trash.delete(&names).issues);
         }
     }
-    issues.extend(trash.delete(&names).issues);
     Ok(issues)
 }
 
 #[tauri::command]
 pub async fn delete_permanently(paths: Vec<String>) -> Result<Vec<FsIssue>, String> {
-    tauri::async_runtime::spawn_blocking(move || delete_items(&Trash::current(), &paths))
+    tauri::async_runtime::spawn_blocking(move || delete_items(&Trash::all(), &paths))
         .await
         .map_err(|e| e.to_string())?
 }
 
+/// Esvazia cada Lixeira; a que falhar não impede as outras.
+fn empty_all(trashes: &[Trash]) -> Vec<FsIssue> {
+    let issues = trashes.iter().flat_map(|trash| trash.empty().issues);
+    issues.collect()
+}
+
 #[tauri::command]
 pub async fn empty_trash() -> Result<Vec<FsIssue>, String> {
-    tauri::async_runtime::spawn_blocking(|| Trash::current().empty().issues)
+    tauri::async_runtime::spawn_blocking(|| empty_all(&Trash::all()))
         .await
         .map_err(|e| e.to_string())
 }
@@ -2151,13 +2178,16 @@ mod tests {
         let inside = trash.files().join("a");
         let mixed = paths(&[inside.clone(), d.join("thesis")]);
         assert_eq!(
-            delete_items(&trash, &mixed).unwrap_err(),
+            delete_items(std::slice::from_ref(&trash), &mixed).unwrap_err(),
             "error:notInTrash"
         );
         assert!(inside.exists() && d.join("thesis").exists());
         // Pedido duas vezes, some uma vez, sem falha.
         let twice = paths(&[inside.clone(), inside.clone()]);
-        assert_eq!(delete_items(&trash, &twice), Ok(Vec::new()));
+        assert_eq!(
+            delete_items(std::slice::from_ref(&trash), &twice),
+            Ok(Vec::new())
+        );
         assert!(!inside.exists() && !trash.info_of("a".as_ref()).exists());
     }
 
@@ -2175,6 +2205,49 @@ mod tests {
         assert_eq!(fs::metadata(d.join("home/a.txt")).unwrap().len(), 1);
         let gone = restore_item(&trash, "a.txt".as_ref(), "cópia");
         assert_eq!(gone.unwrap_err(), "error:noRestoreInfo");
+    }
+
+    #[test]
+    fn the_trash_covers_every_disk() {
+        let d = TestDir::new("trash-disks");
+        // SAFETY: getuid não falha.
+        let base = d.join(format!("usb/.Trash-{}", unsafe { libc::getuid() }));
+        write(d.join("Trash/files/home.txt"), 1);
+        for (name, origin) in [
+            ("photo.jpg", "trip/photo.jpg"),
+            ("old", "old"),
+            ("evil", "../thesis"),
+        ] {
+            write(base.join("files").join(name), 3);
+            write(base.join("info").join(format!("{name}.trashinfo")), 0);
+            let info = format!("[Trash Info]\nPath={origin}\n");
+            fs::write(base.join("info").join(format!("{name}.trashinfo")), info).unwrap();
+        }
+        let trashes = Trash::with_disks(Trash::new(d.join("Trash")), &[d.join("usb")]);
+        let shown = || -> Vec<String> {
+            let entries = list_trash(&trashes).unwrap();
+            entries.into_iter().map(|entry| entry.name).collect()
+        };
+        assert_eq!(shown(), ["evil", "home.txt", "old", "photo.jpg"]);
+
+        // Volta para o disco de onde saiu, e nunca para fora dele.
+        let restored = restore_item(&trashes[1], "photo.jpg".as_ref(), "cópia").unwrap();
+        assert_eq!(Path::new(&restored), d.join("usb/trip/photo.jpg"));
+        let refused = restore_item(&trashes[1], "evil".as_ref(), "cópia");
+        assert_eq!(refused.unwrap_err(), "error:badRestoreInfo");
+        assert!(!d.join("thesis").exists());
+
+        // Itens de Lixeiras diferentes no mesmo pedido.
+        write(d.join("Trash/files/stays"), 1);
+        let asked = [d.join("Trash/files/home.txt"), base.join("files/old")]
+            .map(|path| path.to_string_lossy().to_string());
+        assert_eq!(delete_items(&trashes, &asked), Ok(Vec::new()));
+        assert_eq!(shown(), ["evil", "stays"]);
+
+        assert_eq!(empty_all(&trashes), []);
+        assert!(shown().is_empty());
+        assert!(!base.join("info/evil.trashinfo").exists());
+        assert!(d.join("usb/trip/photo.jpg").exists());
     }
 
     #[test]
@@ -2293,17 +2366,13 @@ mod tests {
 
     #[test]
     fn parse_trashinfo_accents_and_relative() {
-        let home = Path::new("/home/u");
         let abs = "[Trash Info]\nPath=/home/u/%C3%81rea%20de%20trabalho/a.txt\nDeletionDate=2026-12-01T10:00:00\n";
         assert_eq!(
-            parse_trashinfo_path(abs, home),
+            parse_trashinfo_path(abs),
             Some(PathBuf::from("/home/u/Área de trabalho/a.txt"))
         );
         let rel = "[Trash Info]\nPath=docs/b.txt\n";
-        assert_eq!(
-            parse_trashinfo_path(rel, home),
-            Some(PathBuf::from("/home/u/docs/b.txt"))
-        );
+        assert_eq!(parse_trashinfo_path(rel), Some(PathBuf::from("docs/b.txt")));
     }
 
     #[test]

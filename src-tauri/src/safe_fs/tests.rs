@@ -1,6 +1,6 @@
 use super::delete::{Deleted, ReadOnly, clear, clear_open, remove};
 use super::errors::io_issue;
-use super::fsutil::{dir_refusal, fd_path, open_dir_nofollow};
+use super::fsutil::{current_uid, dir_refusal, fd_path, open_dir_nofollow};
 use super::trash::Trash;
 use crate::models::IssueKind;
 use crate::test_dir::{TestDir, chmod, write};
@@ -300,6 +300,75 @@ fn deleting_from_the_trash_touches_only_what_was_asked() {
     assert!(trash.files().join("other").exists());
     assert!(trash.info_of("other".as_ref()).exists());
     assert!(d.join("documents/thesis").exists());
+}
+
+#[test]
+fn a_disk_trash_that_is_not_ours_is_ignored() {
+    let uid = current_uid();
+    let own = format!(".Trash-{uid}");
+    let found = |disk: &Path| -> Vec<PathBuf> {
+        let home = Trash::new(disk.join("home"));
+        let all = Trash::with_disks(home, &[disk.to_path_buf(), disk.to_path_buf()]);
+        all.iter().skip(1).map(Trash::files).collect()
+    };
+    let make = |base: &Path| {
+        fs::create_dir_all(base.join("files")).unwrap();
+        fs::create_dir_all(base.join("info")).unwrap();
+    };
+
+    let d = TestDir::new("disk-trash");
+    assert!(found(&d).is_empty());
+    make(&d.join(&own));
+    make(&d.join(".Trash-1"));
+    // Uma vez só, mesmo com o disco montado em dois lugares.
+    assert_eq!(found(&d), [d.join(&own).join("files")]);
+
+    // A pasta comum só vale com o sticky bit.
+    let shared = d.join(".Trash");
+    make(&shared.join(uid.to_string()));
+    chmod(&shared, 0o777);
+    assert_eq!(found(&d).len(), 1);
+    chmod(&shared, 0o1777);
+    assert_eq!(found(&d).len(), 2);
+
+    // Um link no lugar da Lixeira, ou dentro dela, levaria a outra pasta.
+    for linked in ["", "files", "info"] {
+        let d = TestDir::new("disk-trash-link");
+        make(&d.join(&own));
+        let place: PathBuf = d.join(&own).join(linked).components().collect();
+        fs::rename(&place, d.join("real")).unwrap();
+        symlink(d.join("real"), &place).unwrap();
+        assert!(found(&d).is_empty(), "{linked}");
+    }
+
+    // Sem poder escrever, não há o que esvaziar.
+    let d = TestDir::new("disk-trash-locked");
+    make(&d.join(&own));
+    chmod(&d.join(&own), 0o500);
+    assert!(found(&d).is_empty());
+}
+
+#[test]
+fn what_leaves_a_disk_trash_stays_on_that_disk() {
+    let d = TestDir::new("disk-origin");
+    let base = d.join(format!("usb/.Trash-{}", current_uid()));
+    fs::create_dir_all(base.join("files")).unwrap();
+    fs::create_dir_all(base.join("info")).unwrap();
+    fs::create_dir_all(d.join("documents")).unwrap();
+    symlink(d.join("documents"), d.join("usb/link")).unwrap();
+    let usb = d.join("usb");
+    let all = Trash::with_disks(Trash::new(d.join("Trash")), std::slice::from_ref(&usb));
+    let home = Path::new("/home/u");
+    let origin = |path: &Path| all[1].origin(path, home);
+    assert_eq!(origin(Path::new("a/b")), Some(usb.join("a/b")));
+    assert_eq!(origin(&usb.join("a")), Some(usb.join("a")));
+    for outside in ["../a", "a/../../b", "/home/u/.bashrc", "link/a", ""] {
+        assert_eq!(origin(Path::new(outside)), None, "{outside}");
+    }
+    // Na pasta pessoal, o caminho completo é o normal.
+    let at_home = |path: &str| all[0].origin(Path::new(path), home).unwrap();
+    assert_eq!(at_home("/mnt/a"), Path::new("/mnt/a"));
+    assert_eq!(at_home("a"), Path::new("/home/u/a"));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 pub(crate) mod delete;
 pub(crate) mod errors;
 pub(crate) mod fsutil;
+pub(crate) mod mounts;
 pub(crate) mod trash;
 pub(crate) mod walk;
 

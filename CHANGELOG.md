@@ -44,6 +44,7 @@
 - A copy or move that fails says which file it was.
 - A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.
 - A Filee conversion can be cancelled.
+- The Trash also shows, restores and empties what was deleted on other connected disks, such as a USB drive. The cleaner counts it too.
 - When an item cannot be moved to the Trash, the message includes the reason the system gave.
 - Restore, delete and empty run one at a time, and the list is refreshed even when they fail.
 - A double click no longer confirms a deletion, and removing a tag asks first.

@@ -2,13 +2,19 @@
 
 use super::delete::{Deleted, ReadOnly, remove, remove_shown_as};
 use super::errors::{drop_missing, io_issue, path_issue};
-use super::fsutil::{dir_entries, dir_refusal, fd_path, is_gone, is_symlink, open_dir_nofollow};
+use super::fsutil::{
+    current_uid, dir_entries, dir_refusal, fd_path, is_gone, is_symlink, open_dir_nofollow,
+};
+use super::mounts;
 use crate::models::{FsIssue, IssueKind};
 use crate::paths::data_home;
 use crate::user_error::UserError;
-use std::ffi::{OsStr, OsString};
+use std::collections::HashSet;
+use std::ffi::{CString, OsStr, OsString};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -24,15 +30,85 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 
 pub(crate) struct Trash {
     base: PathBuf,
+    /// A raiz do disco, se não é a Lixeira da pasta pessoal.
+    disk: Option<PathBuf>,
+}
+
+/// Uma pasta de verdade, e não um link, em que podemos mexer. Pergunta ao sistema em
+/// vez de olhar as permissões, que num disco NTFS ou de rede não dizem tudo.
+fn is_own_dir(path: &Path) -> bool {
+    let real = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: o caminho termina em NUL.
+    real && unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0
+}
+
+/// As Lixeiras de um disco, pelas regras do freedesktop.org, com os mesmos cuidados do
+/// Dolphin: um disco de outra pessoa pode trazer links para pastas nossas.
+fn on_disk(disk: &Path, uid: u32) -> Vec<Trash> {
+    let shared = disk.join(".Trash");
+    // A pasta comum a todos só vale com o "sticky bit", que impede um de apagar o do outro.
+    let sticky = fs::symlink_metadata(&shared)
+        .is_ok_and(|meta| meta.is_dir() && meta.permissions().mode() & libc::S_ISVTX != 0);
+    let shared = sticky.then(|| shared.join(uid.to_string()));
+    let own = disk.join(format!(".Trash-{uid}"));
+    shared
+        .into_iter()
+        .chain([own])
+        .filter(|base| {
+            is_own_dir(base) && is_own_dir(&base.join("files")) && is_own_dir(&base.join("info"))
+        })
+        .map(|base| Trash {
+            base,
+            disk: Some(disk.to_path_buf()),
+        })
+        .collect()
 }
 
 impl Trash {
     pub(crate) fn new(base: PathBuf) -> Self {
-        Self { base }
+        Self { base, disk: None }
     }
 
     pub(crate) fn current() -> Self {
         Self::new(data_home().join("Trash"))
+    }
+
+    /// `home` e as Lixeiras de `disks`, cada uma uma vez: o mesmo disco pode estar
+    /// montado em dois lugares.
+    pub(crate) fn with_disks(home: Self, disks: &[PathBuf]) -> Vec<Self> {
+        let mut seen = HashSet::new();
+        let mut all = vec![home];
+        all.extend(disks.iter().flat_map(|disk| on_disk(disk, current_uid())));
+        all.retain(|trash| match fs::metadata(&trash.base) {
+            Ok(meta) => seen.insert((meta.dev(), meta.ino())),
+            Err(_) => trash.disk.is_none(),
+        });
+        all
+    }
+
+    /// A Lixeira da pasta pessoal, sempre a primeira, e as dos discos montados agora.
+    pub(crate) fn all() -> Vec<Self> {
+        Self::with_disks(Self::current(), &mounts::disks())
+    }
+
+    /// De onde veio o item cujo `.trashinfo` diz `path`. Num disco, o caminho parte da
+    /// raiz dele e não pode sair dali: quem o escreveu pode ter sido outra pessoa.
+    pub(crate) fn origin(&self, path: &Path, home: &Path) -> Option<PathBuf> {
+        let Some(disk) = &self.disk else {
+            return Some(home.join(path));
+        };
+        let origin = disk.join(path);
+        let climbs = origin.components().any(|part| part == Component::ParentDir);
+        // Uma pasta do disco pode ser um link para fora dele.
+        let place = origin
+            .ancestors()
+            .skip(1)
+            .find_map(|p| fs::canonicalize(p).ok())?;
+        let inside = origin.starts_with(disk) && place.starts_with(fs::canonicalize(disk).ok()?);
+        (inside && !climbs).then_some(origin)
     }
 
     pub(crate) fn files(&self) -> PathBuf {
