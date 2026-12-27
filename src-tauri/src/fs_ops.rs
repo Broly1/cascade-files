@@ -5,10 +5,12 @@ use crate::safe_fs::delete::{ReadOnly, Stamp, remove, remove_copied, stamp};
 use crate::safe_fs::trash::Trash;
 use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -582,6 +584,75 @@ fn plain_mode(meta: &fs::Metadata) -> u32 {
     meta.permissions().mode() & 0o777
 }
 
+/// Leva para a cópia os atributos do usuário (`user.*`), como a origem de um download.
+/// Alguns sistemas de arquivos não os guardam, e a cópia vale mesmo sem eles.
+fn copy_user_attributes(src: &fs::File, dst: &fs::File) {
+    let (src, dst) = (src.as_raw_fd(), dst.as_raw_fd());
+    let read = |call: &dyn Fn(*mut libc::c_void, usize) -> isize| -> Option<Vec<u8>> {
+        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+        let mut data = vec![0u8; size];
+        if size > 0 {
+            let read = call(data.as_mut_ptr().cast(), size);
+            data.truncate(usize::try_from(read).ok()?);
+        }
+        Some(data)
+    };
+    // SAFETY: os descritores ficam abertos durante a função, e cada tamanho é o do buffer.
+    let names = read(&|buf, size| unsafe { libc::flistxattr(src, buf.cast(), size) });
+    for name in names.unwrap_or_default().split_inclusive(|b| *b == 0) {
+        let Ok(name) = CStr::from_bytes_with_nul(name) else {
+            continue;
+        };
+        if !name.to_bytes().starts_with(b"user.") {
+            continue;
+        }
+        // SAFETY: como acima; o nome termina em NUL.
+        let value = read(&|buf, size| unsafe { libc::fgetxattr(src, name.as_ptr(), buf, size) });
+        if let Some(value) = value {
+            // SAFETY: como acima.
+            unsafe {
+                libc::fsetxattr(dst, name.as_ptr(), value.as_ptr().cast(), value.len(), 0);
+            }
+        }
+    }
+}
+
+/// As datas de acesso e de modificação de `meta`, para repetir na cópia.
+fn times_of(meta: &fs::Metadata) -> fs::FileTimes {
+    let mut times = fs::FileTimes::new();
+    if let Ok(accessed) = meta.accessed() {
+        times = times.set_accessed(accessed);
+    }
+    if let Ok(modified) = meta.modified() {
+        times = times.set_modified(modified);
+    }
+    times
+}
+
+/// O mesmo para um link simbólico, sem mexer no arquivo para onde ele aponta.
+fn copy_link_times(meta: &fs::Metadata, link: &Path) {
+    let Ok(path) = CString::new(link.as_os_str().as_bytes()) else {
+        return;
+    };
+    let time = |sec, nsec| libc::timespec {
+        tv_sec: sec,
+        tv_nsec: nsec,
+    };
+    let times = [
+        time(meta.atime(), meta.atime_nsec()),
+        time(meta.mtime(), meta.mtime_nsec()),
+    ];
+    // SAFETY: o caminho termina em NUL e `times` tem os dois valores que a chamada lê.
+    unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            times.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        );
+    }
+}
+
 pub fn copy_file_chunked<F>(
     src: &Path,
     dst: &Path,
@@ -595,7 +666,8 @@ where
         return Err(UserError::TransferCancelled.into());
     }
     let mut reader = fs::File::open(src).map_err(io_error)?;
-    let mode = plain_mode(&reader.metadata().map_err(io_error)?);
+    let meta = reader.metadata().map_err(io_error)?;
+    let mode = plain_mode(&meta);
     // Durante a cópia, ninguém lê o que a origem não deixava ler.
     let mut writer = fs::OpenOptions::new()
         .write(true)
@@ -633,8 +705,11 @@ where
         let _ = fs::remove_file(dst);
         return Err(io_error(e));
     }
+    // Antes das permissões: um arquivo só de leitura não aceita atributos.
+    copy_user_attributes(&reader, &writer);
     // Alguns sistemas de arquivos, como o FAT, não guardam permissões.
     let _ = writer.set_permissions(fs::Permissions::from_mode(mode));
+    let _ = writer.set_times(times_of(&meta));
     Ok(copied)
 }
 
@@ -655,6 +730,7 @@ fn copy_recursive_inner(
         {
             let target = fs::read_link(src).map_err(io_error)?;
             std::os::unix::fs::symlink(&target, dst).map_err(io_error)?;
+            copy_link_times(&sym, dst);
             copied.insert(stamp(&sym));
             if let Some(t) = tracker.as_deref_mut() {
                 t.files_done = t.files_done.saturating_add(1);
@@ -696,11 +772,19 @@ fn copy_recursive_inner(
             )?;
         }
         visited.remove(&s);
+        // Só agora: criar os itens dentro dela mudaria a data.
+        let created = fs::File::open(dst);
+        if let (Ok(from), Ok(to)) = (fs::File::open(src), &created) {
+            copy_user_attributes(&from, to);
+        }
         if mode & 0o700 != 0o700
             && let Ok(created) = fs::metadata(dst)
         {
             let mode = plain_mode(&created) & mode;
             let _ = fs::set_permissions(dst, fs::Permissions::from_mode(mode));
+        }
+        if let Ok(created) = created {
+            let _ = created.set_times(times_of(&sym));
         }
     } else {
         // Abrir um FIFO para ler esperaria para sempre por quem escreva nele.
@@ -1786,6 +1870,90 @@ mod tests {
         assert_eq!(mode_of(&dst.join("private/tool")), 0o755);
         assert_eq!(mode_of(&dst.join("locked")), 0o500);
         assert_eq!(fs::read(dst.join("locked/a")).unwrap(), [1u8; 3]);
+    }
+
+    fn set_attribute(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        let file = fs::File::open(path).unwrap();
+        // SAFETY: o nome termina em NUL e o tamanho é o do valor.
+        unsafe {
+            libc::fsetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            ) == 0
+        }
+    }
+
+    fn attribute(path: &Path, name: &CStr) -> Vec<u8> {
+        let file = fs::File::open(path).unwrap();
+        let mut value = vec![0u8; 64];
+        // SAFETY: como acima.
+        let size = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+            )
+        };
+        value.truncate(usize::try_from(size).unwrap_or(0));
+        value
+    }
+
+    #[test]
+    fn a_copy_keeps_dates_and_user_attributes() {
+        let d = TestDir::new("copy-dates");
+        write(d.join("src/sub/a"), 3);
+        write(d.join("src/readonly"), 3);
+        std::os::unix::fs::symlink("sub/a", d.join("src/link")).unwrap();
+        let name = c"user.cascade";
+        let stored = ["src/sub/a", "src/readonly", "src/sub"]
+            .map(|path| set_attribute(&d.join(path), name, path.as_bytes()));
+        chmod(&d.join("src/readonly"), 0o400);
+        chmod(&d.join("src/sub"), 0o500);
+        // As pastas por último: mexer no que há dentro delas mudaria a data.
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let old =
+            |days: u32| UNIX_EPOCH + day * days + std::time::Duration::from_nanos(123_456_700);
+        for (path, days) in [
+            ("src/sub/a", 17_000),
+            ("src/readonly", 17_001),
+            ("src/sub", 17_002),
+            ("src", 17_003),
+        ] {
+            let times = fs::FileTimes::new()
+                .set_accessed(old(days))
+                .set_modified(old(days));
+            let file = fs::File::open(d.join(path)).unwrap();
+            file.set_times(times).unwrap();
+        }
+        copy_link_times(
+            &fs::metadata(d.join("src/sub/a")).unwrap(),
+            &d.join("src/link"),
+        );
+        let dates = |path: PathBuf| fs::symlink_metadata(path).unwrap().modified().unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        let mut copied = HashSet::new();
+        copy_recursive_inner(&src, &dst, &mut HashSet::new(), &mut copied, &cancel, None).unwrap();
+        assert_eq!(dates(dst.clone()), old(17_003));
+        assert_eq!(dates(dst.join("sub")), old(17_002));
+        assert_eq!(dates(dst.join("readonly")), old(17_001));
+        assert_eq!(dates(dst.join("sub/a")), old(17_000));
+        assert_eq!(dates(dst.join("link")), old(17_000));
+        assert_eq!(mode_of(&dst.join("sub")), 0o500);
+        // Nem todo sistema de arquivos guarda atributos.
+        for (path, stored) in ["sub/a", "readonly", "sub"].into_iter().zip(stored) {
+            if stored {
+                let expected = format!("src/{path}");
+                assert_eq!(attribute(&dst.join(path), name), expected.as_bytes());
+            }
+        }
+        chmod(&d.join("src/sub"), 0o700);
+        chmod(&dst.join("sub"), 0o700);
     }
 
     #[test]

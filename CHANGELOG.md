@@ -39,6 +39,7 @@
 - Naming errors, the most common copy and move failures (missing item, no permission, read-only or full disk), ejecting, terminal, rotation and conversion errors are shown in your language.
 - `Delete`, cut, copy and drag only act on items you can see: a search no longer leaves hidden items selected.
 - Moving falls back to copy and delete only across disks, and keeps in the source whatever was not copied.
+- Copies, and moves to another disk, keep the dates of files, folders and links, and the attributes programs store in them (`user.*`).
 - A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.
 - A Filee conversion can be cancelled.
 - Restore, delete and empty run one at a time, and the list is refreshed even when they fail.
