@@ -6,6 +6,9 @@ use std::collections::HashMap;
 pub struct FileEntry {
     pub name: String,
     pub path: String,
+    /// Por onde a janela lê o arquivo, quando não é `path`. Ver `host::local_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
     pub is_dir: bool,
     pub is_symlink: bool,
     pub is_hidden: bool,

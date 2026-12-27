@@ -45,6 +45,7 @@
 - A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.
 - A Filee conversion can be cancelled.
 - The disk with the system is listed once, as File System, however it is divided: a partition mounted at several folders (such as Btrfs subvolumes) no longer shows up as `log` or another system folder.
+- On Flatpak, File System shows your computer's own root, not the sandbox's, with the real paths. It needs a recent Flatpak (1.17 or later).
 - The Trash also shows, restores and empties what was deleted on other connected disks, such as a USB drive. The cleaner counts it too.
 - Where there is no Trash, such as some network folders, Cascade asks whether to delete permanently instead of only failing.
 - A network drive that is slow to answer no longer goes missing from the Trash: its items appear once it answers, and until then the Trash and the cleaner say which drive is silent.

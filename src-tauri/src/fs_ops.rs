@@ -1,3 +1,4 @@
+use crate::host::{followed, local_path, local_paths, real_path, real_string};
 use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
 use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
@@ -132,17 +133,21 @@ fn mime_guess(path: &Path, category: &str) -> String {
 pub fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
     let sym = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     let is_symlink = sym.file_type().is_symlink();
-    let meta = fs::metadata(path).unwrap_or(sym);
+    let place = followed(path);
+    let meta = fs::metadata(&place).unwrap_or(sym);
     let is_dir = meta.is_dir();
-    let name = path
+    let real = real_string(path);
+    let name = Path::new(&real)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string_lossy().to_string());
+        .unwrap_or_else(|| real.clone());
     let (kind, category) = classify_file(path, is_dir);
+    let local = place.to_string_lossy();
     Ok(FileEntry {
         is_hidden: name.starts_with('.'),
         name,
-        path: path.to_string_lossy().to_string(),
+        local_path: (*local != real).then(|| local.to_string()),
+        path: real,
         is_dir,
         is_symlink,
         size: if is_dir { 0 } else { meta.len() },
@@ -166,7 +171,7 @@ pub(crate) fn sort_entries(entries: &mut [FileEntry]) {
 }
 
 pub(crate) fn read_dir_entries(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, String> {
-    let rd = fs::read_dir(dir).map_err(io_error)?;
+    let rd = fs::read_dir(followed(dir)).map_err(io_error)?;
     let mut out = Vec::new();
     for item in rd.flatten() {
         if let Ok(e) = entry_from_path(&item.path())
@@ -224,7 +229,7 @@ fn list_recent() -> Result<Vec<FileEntry>, String> {
     let content = fs::read_to_string(xbel).unwrap_or_default();
     let mut out = Vec::new();
     for (p, _) in parse_xbel_recent(&content) {
-        if let Ok(e) = entry_from_path(Path::new(&p)) {
+        if let Ok(e) = entry_from_path(&local_path(&p)) {
             out.push(e);
             if out.len() >= 100 {
                 break;
@@ -260,7 +265,7 @@ fn list_directory_sync(path: String, show_hidden: bool) -> Result<Vec<FileEntry>
     match path.as_str() {
         RECENT_PATH => list_recent(),
         TRASH_PATH => list_trash(Listed::all()),
-        _ => read_dir_entries(Path::new(&path), show_hidden),
+        _ => read_dir_entries(&local_path(&path), show_hidden),
     }
 }
 
@@ -272,8 +277,9 @@ pub async fn get_file_preview(path: String) -> Result<FilePreview, String> {
 }
 
 fn preview_sync(path: String) -> Result<FilePreview, String> {
-    let p = Path::new(&path);
+    let p = &local_path(&path);
     let entry = entry_from_path(p)?;
+    let p = &followed(p);
     let mime = mime_guess(p, &entry.category);
     let mut prev = FilePreview {
         mime_guess: mime,
@@ -844,7 +850,7 @@ fn copy_recursive_inner(
 pub async fn create_directory(parent_path: String, name: String) -> Result<FileEntry, String> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&name)?;
-        let p = Path::new(&parent_path).join(&name);
+        let p = local_path(&parent_path).join(&name);
         fs::create_dir(&p).map_err(io_error)?;
         entry_from_path(&p)
     })
@@ -856,7 +862,7 @@ pub async fn create_directory(parent_path: String, name: String) -> Result<FileE
 pub async fn create_file(parent_path: String, name: String) -> Result<FileEntry, String> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&name)?;
-        let p = Path::new(&parent_path).join(&name);
+        let p = local_path(&parent_path).join(&name);
         if is_taken(&p) {
             return Err(UserError::NameTaken.into());
         }
@@ -875,7 +881,7 @@ pub async fn create_file(parent_path: String, name: String) -> Result<FileEntry,
 pub async fn rename_entry(old_path: String, new_name: String) -> Result<FileEntry, String> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_name(&new_name)?;
-        let old = Path::new(&old_path);
+        let old = &local_path(&old_path);
         let target = old.parent().ok_or(UserError::InvalidPath)?.join(&new_name);
         if is_taken(&target) {
             return Err(UserError::NameTaken.into());
@@ -967,7 +973,8 @@ pub async fn copy_entries(
     copy_label: String,
 ) -> Result<Vec<FileEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        copy_entries_sync(sources, dest_dir, &copy_label, Some(&app))
+        let dest = local_path(dest_dir).to_string_lossy().to_string();
+        copy_entries_sync(local_paths(&sources), dest, &copy_label, Some(&app))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1032,9 +1039,15 @@ fn delete_away_from_home(
 
 #[tauri::command]
 pub async fn delete_without_trash(paths: Vec<String>) -> Result<Vec<FsIssue>, String> {
-    tauri::async_runtime::spawn_blocking(move || delete_away_from_home(&paths, home_device()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut issues = delete_away_from_home(&local_paths(&paths), home_device())?;
+        for issue in &mut issues {
+            issue.path = real_string(&issue.path);
+        }
+        Ok(issues)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Espera os discos de rede que não responderam a tempo de entrar na lista da Lixeira.
@@ -1057,8 +1070,8 @@ pub async fn move_to_trash(paths: Vec<String>) -> Result<Vec<String>, String> {
         let reason = match output {
             Ok(output) if output.status.success() => return Ok(Vec::new()),
             Ok(output) => {
-                if let Some(left) = without_trash(paths, home_device()) {
-                    return Ok(left);
+                if let Some(left) = without_trash(local_paths(&paths), home_device()) {
+                    return Ok(left.iter().map(real_string).collect());
                 }
                 trash_reason(&String::from_utf8_lossy(&output.stderr))
             }
@@ -1083,12 +1096,13 @@ pub async fn get_disk_space(path: String) -> Result<SpaceInfo, String> {
 
 fn get_disk_space_sync(path: String) -> Result<SpaceInfo, String> {
     let target = if path.starts_with("cascade://") {
-        home_dir().to_string_lossy().to_string()
+        home_dir()
     } else {
-        path
+        local_path(path)
     };
     let out = Command::new("df")
-        .args(["-B1", "--output=size,avail", "--", &target])
+        .args(["-B1", "--output=size,avail", "--"])
+        .arg(target)
         .output()
         .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -1340,7 +1354,7 @@ fn same_filesystem_sync(source: &Path, dest: &Path) -> Result<bool, String> {
 #[tauri::command]
 pub async fn same_filesystem(source: String, dest: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        same_filesystem_sync(Path::new(&source), Path::new(&dest))
+        same_filesystem_sync(&local_path(source), &local_path(dest))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1354,7 +1368,8 @@ pub async fn move_entries(
     copy_label: String,
 ) -> Result<Vec<FileEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        move_entries_sync(sources, dest_dir, &copy_label, Some(&app))
+        let dest = local_path(dest_dir).to_string_lossy().to_string();
+        move_entries_sync(local_paths(&sources), dest, &copy_label, Some(&app))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1381,6 +1396,7 @@ fn restore_item(trash: &Trash, name: &OsStr, copy_label: &str) -> Result<String,
     trash.restore(name, |file, info| {
         let origin = parse_trashinfo_path(info)
             .and_then(|path| trash.origin(&path, &home_dir()))
+            .map(local_path)
             .ok_or(UserError::BadRestoreInfo)?;
         let (Some(parent), Some(name)) = (origin.parent(), origin.file_name()) else {
             return Err(UserError::BadRestoreInfo.into());
@@ -1388,7 +1404,7 @@ fn restore_item(trash: &Trash, name: &OsStr, copy_label: &str) -> Result<String,
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let target = unique_dest_path(parent, &name.to_string_lossy(), copy_label);
         move_path(file, &target)?;
-        Ok(target.to_string_lossy().to_string())
+        Ok(real_string(&target))
     })
 }
 
@@ -1465,7 +1481,7 @@ pub(crate) fn fnv1a_hex(input: &str) -> String {
 
 fn read_pdf_page_count(path: &Path) -> Option<u32> {
     let out = crate::host::host_command("pdfinfo")
-        .arg(path)
+        .arg(real_path(path))
         .output()
         .ok()?;
     String::from_utf8_lossy(&out.stdout)
@@ -1507,7 +1523,7 @@ fn render_pdf_page_cached(path: &Path, page: u32, max_dim: u32) -> Result<String
             "-scale-to",
             &max_dim.to_string(),
         ])
-        .arg(path)
+        .arg(real_path(path))
         .arg(dir.join(&stem))
         .output()
         .map_err(|e| format!("pdftoppm indisponível: {e}"))?;
@@ -1523,7 +1539,7 @@ pub async fn render_pdf_page(path: String, page: u32, max_dim: u32) -> Result<St
     let page = page.max(1);
     let max_dim = max_dim.clamp(200, 4000);
     tauri::async_runtime::spawn_blocking(move || {
-        render_pdf_page_cached(Path::new(&path), page, max_dim)
+        render_pdf_page_cached(&followed(&local_path(&path)), page, max_dim)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2866,8 +2882,7 @@ fn search_filesystem_sync(
                 results.push(entry);
             }
             if is_dir {
-                let s = p.to_string_lossy();
-                if matches!(s.as_ref(), "/proc" | "/sys" | "/dev" | "/run") {
+                if matches!(real_string(&p).as_str(), "/proc" | "/sys" | "/dev" | "/run") {
                     continue;
                 }
                 queue.push_back(p);
@@ -2888,7 +2903,7 @@ pub async fn search_filesystem(
     let limit = max_results.unwrap_or(200).min(500);
     tauri::async_runtime::spawn_blocking(move || {
         Ok(search_filesystem_sync(
-            Path::new(&root),
+            &local_path(&root),
             &query,
             show_hidden,
             limit,
@@ -2974,7 +2989,7 @@ fn rotate_image_left_sync(p: &Path) -> Result<FileEntry, String> {
 
 #[tauri::command]
 pub async fn rotate_image_left(path: String) -> Result<FileEntry, String> {
-    tauri::async_runtime::spawn_blocking(move || rotate_image_left_sync(Path::new(&path)))
+    tauri::async_runtime::spawn_blocking(move || rotate_image_left_sync(&local_path(&path)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3042,7 +3057,11 @@ fn render_image_thumb_cached(dir: &Path, path: &Path, max_dim: u32) -> Result<St
 #[tauri::command]
 pub async fn get_image_thumbnail(path: String, max_dim: u32) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        render_image_thumb_cached(&preview_cache_dir()?, Path::new(&path), max_dim)
+        render_image_thumb_cached(
+            &preview_cache_dir()?,
+            &followed(&local_path(&path)),
+            max_dim,
+        )
     })
     .await
     .map_err(|e| e.to_string())?

@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, getAssetUrl } from "../api/tauri";
+import { api, getAssetUrl, getEntryUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
 import type { FilePreview } from "../types/files";
@@ -39,7 +39,7 @@ export function QuickLookModal({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const e = preview.entry;
   const ver = `${e.modified ?? 0}-${e.size}-${cacheBust}`;
-  const url = getAssetUrl(e.path, ver);
+  const url = getEntryUrl(e, ver);
   const isImage = e.category === "image";
   const isPsd = e.category === "psd" && !!preview.previewImagePath;
   const isPdf = e.category === "pdf";

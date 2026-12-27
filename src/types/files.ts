@@ -1,6 +1,8 @@
 export interface FileEntry {
   name: string;
   path: string;
+  /** Por onde a janela lê o arquivo, quando não é `path`: no Flatpak, fora do sandbox. */
+  localPath?: string;
   isDir: boolean;
   isSymlink: boolean;
   isHidden: boolean;

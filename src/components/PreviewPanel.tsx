@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { getAssetUrl } from "../api/tauri";
+import { getAssetUrl, getEntryUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
@@ -206,7 +206,7 @@ export function PreviewPanel({
                     <Picture
                       key={preview.entry.path + ver}
                       className="preview-img"
-                      src={getAssetUrl(preview.entry.path, ver)}
+                      src={getEntryUrl(preview.entry, ver)}
                       alt=""
                       onClick={onQuickLook}
                     />
@@ -268,7 +268,7 @@ export function PreviewPanel({
                       <video
                         key={preview.entry.path + ver}
                         className="preview-video"
-                        src={preview.mediaUrl ?? getAssetUrl(preview.entry.path, ver)}
+                        src={preview.mediaUrl ?? getEntryUrl(preview.entry, ver)}
                         poster={
                           preview.previewImagePath
                             ? getAssetUrl(preview.previewImagePath, ver)
@@ -299,7 +299,7 @@ export function PreviewPanel({
                         <audio
                           key={preview.entry.path + ver}
                           className="preview-audio"
-                          src={preview.mediaUrl ?? getAssetUrl(preview.entry.path, ver)}
+                          src={preview.mediaUrl ?? getEntryUrl(preview.entry, ver)}
                           controls
                           autoPlay
                           preload="auto"

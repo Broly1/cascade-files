@@ -112,3 +112,6 @@ export const getAssetUrl = (path: string, version?: string | number | null) => {
   const sep = base.includes("?") ? "&" : "?";
   return `${base}${sep}v=${encodeURIComponent(String(version))}`;
 };
+
+export const getEntryUrl = (entry: FileEntry, version?: string | number | null) =>
+  getAssetUrl(entry.localPath ?? entry.path, version);

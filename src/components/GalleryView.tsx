@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { getAssetUrl } from "../api/tauri";
+import { getAssetUrl, getEntryUrl } from "../api/tauri";
 import { useI18n } from "../i18n";
 import type {
   ColumnData,
@@ -116,7 +116,7 @@ export function GalleryView(p: Props) {
         ) : selected.category === "image" ? (
           <Picture
             key={selected.path + ver}
-            src={getAssetUrl(selected.path, ver)}
+            src={getEntryUrl(selected, ver)}
             alt={selected.name}
             className={"gallery-media" + (isAlphaImage ? " preview-alpha" : "")}
             onClick={p.onQuickLook}
@@ -176,7 +176,7 @@ export function GalleryView(p: Props) {
           ) : (
             <video
               key={selected.path + ver}
-              src={activePreview?.mediaUrl ?? getAssetUrl(selected.path, ver)}
+              src={activePreview?.mediaUrl ?? getEntryUrl(selected, ver)}
               poster={
                 activePreview?.previewImagePath
                   ? getAssetUrl(activePreview.previewImagePath, ver)
@@ -207,7 +207,7 @@ export function GalleryView(p: Props) {
             ) : (
               <audio
                 key={selected.path + ver}
-                src={activePreview?.mediaUrl ?? getAssetUrl(selected.path, ver)}
+                src={activePreview?.mediaUrl ?? getEntryUrl(selected, ver)}
                 controls
                 autoPlay
                 preload="auto"

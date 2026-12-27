@@ -1,5 +1,5 @@
 use crate::fs_ops::{RECENT_PATH, TRASH_PATH, entry_from_path, sort_entries};
-use crate::host::{host_command, is_flatpak, local_command};
+use crate::host::{followed, host_command, is_flatpak, local_command, local_path, real_string};
 use crate::models::{
     AppCandidate, DriveInfo, DriveStorageReport, FileEntry, FolderIcon, InitialTarget,
     NetworkMount, SidebarPlace, StorageCategory, SystemClipboardData, SystemPreferences, TagDef,
@@ -592,7 +592,7 @@ fn list_open_with_apps_sync(path: String) -> Result<Vec<AppCandidate>, String> {
 #[tauri::command]
 pub fn open_path_with(path: String, desktop_id: String) -> Result<(), String> {
     // O gtk-launch roda solto: sem conferir aqui, um arquivo sumido falharia em silêncio.
-    if fs::symlink_metadata(&path).is_err() {
+    if fs::symlink_metadata(local_path(&path)).is_err() {
         return Err(UserError::Missing.into());
     }
     let id = desktop_id.trim_end_matches(".desktop");
@@ -607,7 +607,10 @@ fn pinned_file() -> PathBuf {
 pub fn get_pinned_paths() -> Result<Vec<String>, String> {
     let content = fs::read_to_string(pinned_file()).unwrap_or_default();
     let list: Vec<String> = serde_json::from_str(&content).unwrap_or_default();
-    Ok(list.into_iter().filter(|p| Path::new(p).exists()).collect())
+    Ok(list
+        .into_iter()
+        .filter(|p| local_path(p).exists())
+        .collect())
 }
 
 #[tauri::command]
@@ -627,7 +630,7 @@ pub fn open_in_terminal(path: String) -> Result<(), String> {
     } else {
         PathBuf::from(&path)
     };
-    if !dir.is_dir() {
+    if !followed(&local_path(&dir)).is_dir() {
         dir = dir
             .parent()
             .map(|p| p.to_path_buf())
@@ -655,7 +658,7 @@ pub fn open_in_terminal(path: String) -> Result<(), String> {
         }
         let spawned = host_command(cmd)
             .args(&args)
-            .current_dir(&dir)
+            .current_dir(followed(&local_path(&dir)))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -802,17 +805,18 @@ pub fn resolve_cli_target(arg: &str) -> Option<InitialTarget> {
             std::env::current_dir().ok()?.join(p)
         }
     };
+    let raw_path = followed(&local_path(raw_path));
     let resolved = fs::canonicalize(&raw_path).unwrap_or(raw_path);
     if resolved.is_dir() {
         Some(InitialTarget {
-            dir: resolved.to_string_lossy().to_string(),
+            dir: real_string(&resolved),
             select: None,
         })
     } else if resolved.is_file() {
-        let parent = resolved.parent()?.to_string_lossy().to_string();
+        let parent = real_string(resolved.parent()?);
         Some(InitialTarget {
             dir: parent,
-            select: Some(resolved.to_string_lossy().to_string()),
+            select: Some(real_string(&resolved)),
         })
     } else {
         None
@@ -2975,9 +2979,9 @@ pub async fn list_tagged_entries(tag_id: String) -> Result<Vec<FileEntry>, Strin
         let mut out = Vec::new();
         for (p_str, ids) in store.assignments {
             if ids.iter().any(|id| id == &tag_id) {
-                let p = Path::new(&p_str);
+                let p = local_path(&p_str);
                 if p.exists()
-                    && let Ok(entry) = entry_from_path(p)
+                    && let Ok(entry) = entry_from_path(&p)
                 {
                     out.push(entry);
                 }
@@ -3364,7 +3368,7 @@ pub async fn analyze_drive_storage(mount_point: String) -> Result<DriveStorageRe
                 {
                     use std::os::unix::fs::MetadataExt;
                     matches!(
-                        (fs::metadata(&home), fs::metadata("/")),
+                        (fs::metadata(&home), fs::metadata(local_path("/"))),
                         (Ok(hm), Ok(rm)) if hm.dev() == rm.dev()
                     )
                 }
@@ -3382,7 +3386,7 @@ pub async fn analyze_drive_storage(mount_point: String) -> Result<DriveStorageRe
                 part |= hp;
             }
             for app_dir in ["/usr", "/opt", "/var/lib/flatpak", "/var/lib/snapd"] {
-                let ap = Path::new(app_dir);
+                let ap = &local_path(app_dir);
                 if !ap.exists() {
                     continue;
                 }
@@ -3395,7 +3399,7 @@ pub async fn analyze_drive_storage(mount_point: String) -> Result<DriveStorageRe
             }
             (b, c, part)
         } else {
-            analyze_dir_categories_sync(Path::new(&mount_point), true, false, 350_000, 12_000)
+            analyze_dir_categories_sync(&local_path(&mount_point), true, false, 350_000, 12_000)
         };
         let known_sum: u64 = bytes.iter().sum();
         let other_bytes = used_bytes.saturating_sub(known_sum);

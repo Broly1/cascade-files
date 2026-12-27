@@ -17,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, getAssetUrl } from "../api/tauri";
+import { api, getAssetUrl, getEntryUrl } from "../api/tauri";
 import type { FileEntry } from "../types/files";
 import { SystemIcon, placeIconName, systemIconUrl, useSystemIcons } from "../utils/systemIcons";
 import { useThemeFileIcon } from "../utils/iconCache";
@@ -168,7 +168,7 @@ export function FileIcon({
 
   const directThumb = isRasterThumbCandidate && entry.size <= MAX_DIRECT_THUMB_BYTES;
   const thumbSrc = directThumb
-    ? getAssetUrl(entry.path, ver)
+    ? getEntryUrl(entry, ver)
     : needsCachedThumb && cachedThumbPath
       ? getAssetUrl(cachedThumbPath)
       : null;
