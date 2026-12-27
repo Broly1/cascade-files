@@ -431,6 +431,20 @@ fn io_error(error: io::Error) -> String {
     }
 }
 
+/// Diz no erro de qual item ele é: numa pasta grande, só o motivo não ajuda.
+fn about(path: &Path, error: String) -> String {
+    let Some(name) = path.file_name() else {
+        return error;
+    };
+    if error == String::from(UserError::TransferCancelled) {
+        error
+    } else if error.starts_with("error:") {
+        format!("{error}:{}", name.to_string_lossy())
+    } else {
+        format!("{}: {error}", name.to_string_lossy())
+    }
+}
+
 /// Já existe algo aqui? Um link quebrado também conta.
 fn is_taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
@@ -724,12 +738,13 @@ fn copy_recursive_inner(
     if cancel.load(Ordering::Relaxed) {
         return Err(UserError::TransferCancelled.into());
     }
-    let sym = fs::symlink_metadata(src).map_err(io_error)?;
+    let failed = |error: io::Error| about(src, io_error(error));
+    let sym = fs::symlink_metadata(src).map_err(failed)?;
     if sym.file_type().is_symlink() {
         #[cfg(unix)]
         {
-            let target = fs::read_link(src).map_err(io_error)?;
-            std::os::unix::fs::symlink(&target, dst).map_err(io_error)?;
+            let target = fs::read_link(src).map_err(failed)?;
+            std::os::unix::fs::symlink(&target, dst).map_err(failed)?;
             copy_link_times(&sym, dst);
             copied.insert(stamp(&sym));
             if let Some(t) = tracker.as_deref_mut() {
@@ -744,7 +759,7 @@ fn copy_recursive_inner(
         }
     }
     if sym.is_dir() {
-        let s = fs::canonicalize(src).map_err(io_error)?;
+        let s = fs::canonicalize(src).map_err(failed)?;
         if let Some(p) = dst.parent()
             && let Ok(d) = fs::canonicalize(p)
             && d.starts_with(&s)
@@ -759,9 +774,9 @@ fn copy_recursive_inner(
         fs::DirBuilder::new()
             .mode(mode | 0o700)
             .create(dst)
-            .map_err(io_error)?;
-        for item in fs::read_dir(src).map_err(io_error)? {
-            let item = item.map_err(io_error)?;
+            .map_err(failed)?;
+        for item in fs::read_dir(src).map_err(failed)? {
+            let item = item.map_err(failed)?;
             copy_recursive_inner(
                 &item.path(),
                 &dst.join(item.file_name()),
@@ -789,7 +804,7 @@ fn copy_recursive_inner(
     } else {
         // Abrir um FIFO para ler esperaria para sempre por quem escreva nele.
         if !sym.is_file() {
-            return Err(UserError::SpecialFile.into());
+            return Err(about(src, UserError::SpecialFile.into()));
         }
         if let Some(t) = tracker.as_deref_mut() {
             t.current_file = src
@@ -803,7 +818,8 @@ fn copy_recursive_inner(
                 t.bytes_done = t.bytes_done.saturating_add(chunk);
                 t.emit(false, false, false);
             }
-        })?;
+        })
+        .map_err(|error| about(src, error))?;
         // A marca é de antes da cópia: se mudou durante ela, a origem fica.
         copied.insert(stamp(&sym));
         if let Some(t) = tracker {
@@ -874,7 +890,7 @@ pub(crate) fn copy_entries_sync(
     let mut validated = Vec::with_capacity(sources.len());
     for s in sources {
         let sp = PathBuf::from(&s);
-        fs::symlink_metadata(&sp).map_err(io_error)?;
+        fs::symlink_metadata(&sp).map_err(|e| about(&sp, io_error(e)))?;
         let name = sp
             .file_name()
             .ok_or(UserError::InvalidPath)?
@@ -1100,7 +1116,7 @@ fn remove_moved(src: &Path, copied: &HashSet<Stamp>) -> Result<(), String> {
     if remove_copied(src, copied).issues.is_empty() {
         Ok(())
     } else {
-        Err(UserError::SourceKept.into())
+        Err(about(src, UserError::SourceKept.into()))
     }
 }
 
@@ -1114,7 +1130,7 @@ fn move_path_with_progress(
         Ok(()) => return Ok(()),
         // Só outro disco pede copiar e apagar. Qualquer outra recusa vale: copiar
         // mesmo assim poderia esvaziar uma origem que não se deixa mover.
-        Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(io_error(e)),
+        Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(about(src, io_error(e))),
         Err(_) => {}
     }
     let copied = copy_item(src, dst, cancel, tracker)?;
@@ -1148,7 +1164,7 @@ pub(crate) fn move_entries_sync(
         {
             continue;
         }
-        let sym = fs::symlink_metadata(&sp).map_err(io_error)?;
+        let sym = fs::symlink_metadata(&sp).map_err(|e| about(&sp, io_error(e)))?;
         if sym.is_dir() && !sym.file_type().is_symlink() {
             let src_canon = fs::canonicalize(&sp).map_err(|e| e.to_string())?;
             if dest_canon.starts_with(&src_canon) {
@@ -1855,7 +1871,7 @@ mod tests {
         let dst = d.join("moved");
         let result = move_path(&d.join("locked/folder"), &dst);
         chmod(&d.join("locked"), 0o700);
-        assert_eq!(result, Err(UserError::NoPermission.into()));
+        assert_eq!(result, Err("error:noPermission:folder".into()));
         assert!(d.join("locked/folder/a").exists());
         assert!(!dst.exists());
     }
@@ -1875,7 +1891,7 @@ mod tests {
             "cópia",
             None,
         );
-        assert_eq!(result.unwrap_err(), String::from(UserError::SpecialFile));
+        assert_eq!(result.unwrap_err(), "error:specialFile:pipe");
         // O que chegou a ser copiado não fica no destino.
         assert!(!d.join("dst/src").exists());
     }
@@ -1893,7 +1909,7 @@ mod tests {
         write(d.join("src/changed"), 9);
         assert_eq!(
             remove_moved(&src, &copied),
-            Err(UserError::SourceKept.into())
+            Err("error:sourceKept:src".into())
         );
         assert!(!src.join("copied").exists());
         assert!(src.join("late").exists() && src.join("changed").exists());
@@ -1953,6 +1969,24 @@ mod tests {
         };
         value.truncate(usize::try_from(size).unwrap_or(0));
         value
+    }
+
+    #[test]
+    fn a_failed_copy_says_which_file_it_was() {
+        let d = TestDir::new("copy-which");
+        write(d.join("src/sub/a"), 3);
+        let fifo = CString::new(d.join("src/sub/pipe").as_os_str().as_bytes()).unwrap();
+        // SAFETY: o caminho termina em NUL.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let copy = |from: &str, cancelled: bool| {
+            let cancel = AtomicBool::new(cancelled);
+            copy_item(&d.join(from), &d.join("dst"), &cancel, None).unwrap_err()
+        };
+        // Só o arquivo, sem repetir as pastas por onde o erro voltou.
+        assert_eq!(copy("src", false), "error:specialFile:pipe");
+        assert_eq!(copy("gone", false), "error:missing:gone");
+        assert_eq!(copy("src", true), "error:transferCancelled");
+        assert_eq!(about(Path::new("/x/a: b"), "ruim".into()), "a: b: ruim");
     }
 
     #[test]

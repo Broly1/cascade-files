@@ -36,9 +36,14 @@ const KEYS: Record<UserErrorCode, TranslationKey> = {
   diskInfoFailed: "errorDiskInfoFailed",
 };
 
-/** O texto de um erro do backend: traduzido se veio como "error:<código>". */
+/**
+ * O texto de um erro do backend: traduzido se veio como "error:<código>", ou como
+ * "error:<código>:<item>" quando se sabe em qual item foi.
+ */
 export function describeUserError(error: unknown, t: I18nApi["t"]): string {
   const text = String(error);
-  const code = text.startsWith("error:") ? text.slice("error:".length) : "";
-  return Object.keys(KEYS).includes(code) ? t(KEYS[code as UserErrorCode]) : text;
+  const [, code, item] = /^error:([A-Za-z]+)(?::(.+))?$/s.exec(text) ?? [];
+  if (!code || !Object.keys(KEYS).includes(code)) return text;
+  const reason = t(KEYS[code as UserErrorCode]);
+  return item ? `${item}: ${reason}` : reason;
 }

@@ -9,6 +9,12 @@ test("um código do backend vira texto no idioma da pessoa", () => {
   assert.equal(describeUserError("error:nameTaken", t), "Já existe um item com este nome aqui.");
 });
 
+test("um erro de um item começa pelo nome dele, mesmo com dois-pontos", () => {
+  const reason = t("errorNoPermission");
+  assert.equal(describeUserError("error:noPermission:a.txt", t), `a.txt: ${reason}`);
+  assert.equal(describeUserError("error:noPermission:10:30.txt", t), `10:30.txt: ${reason}`);
+});
+
 test("o que não é um código conhecido aparece como veio", () => {
   assert.equal(describeUserError("disco cheio", t), "disco cheio");
   assert.equal(describeUserError("error:toString", t), "error:toString");
