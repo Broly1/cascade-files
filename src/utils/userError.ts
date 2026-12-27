@@ -38,12 +38,14 @@ const KEYS: Record<UserErrorCode, TranslationKey> = {
 
 /**
  * O texto de um erro do backend: traduzido se veio como "error:<código>", ou como
- * "error:<código>:<item>" quando se sabe em qual item foi.
+ * "error:<código>:<item>" quando se sabe em qual item foi. Na Lixeira, no lugar do item
+ * vem o motivo que o sistema deu.
  */
 export function describeUserError(error: unknown, t: I18nApi["t"]): string {
   const text = String(error);
-  const [, code, item] = /^error:([A-Za-z]+)(?::(.+))?$/s.exec(text) ?? [];
+  const [, code, detail] = /^error:([A-Za-z]+)(?::(.+))?$/s.exec(text) ?? [];
   if (!code || !Object.keys(KEYS).includes(code)) return text;
   const reason = t(KEYS[code as UserErrorCode]);
-  return item ? `${item}: ${reason}` : reason;
+  if (!detail) return reason;
+  return code === "trashFailed" ? `${reason} (${detail})` : `${detail}: ${reason}`;
 }

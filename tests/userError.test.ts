@@ -15,6 +15,12 @@ test("um erro de um item começa pelo nome dele, mesmo com dois-pontos", () => {
   assert.equal(describeUserError("error:noPermission:10:30.txt", t), `10:30.txt: ${reason}`);
 });
 
+test("a falha da Lixeira mostra o motivo do sistema", () => {
+  const reason = t("errorTrashFailed");
+  assert.equal(describeUserError("error:trashFailed", t), reason);
+  assert.equal(describeUserError("error:trashFailed:a.txt: motivo", t), `${reason} (a.txt: motivo)`);
+});
+
 test("o que não é um código conhecido aparece como veio", () => {
   assert.equal(describeUserError("disco cheio", t), "disco cheio");
   assert.equal(describeUserError("error:toString", t), "error:toString");

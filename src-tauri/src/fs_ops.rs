@@ -963,20 +963,37 @@ pub async fn copy_entries(
     .map_err(|e| e.to_string())?
 }
 
+/// O motivo que o `gio trash` deu, no idioma do sistema. Ele escreve uma linha por item,
+/// como "gio: file:///a%20b: motivo"; aqui fica a primeira, com o nome do item.
+fn trash_reason(stderr: &str) -> Option<String> {
+    let mut lines = stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.clone().find_map(|line| {
+        let (uri, reason) = line.strip_prefix("gio: ")?.split_once(": ")?;
+        let path = url::Url::parse(uri).ok()?.to_file_path().ok()?;
+        let name = path.file_name()?.to_string_lossy().to_string();
+        Some(format!("{name}: {reason}"))
+    });
+    first.or_else(|| lines.next_back().map(str::to_string))
+}
+
 #[tauri::command]
 pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let status = crate::host::host_command("gio")
+        let output = crate::host::host_command("gio")
             .arg("trash")
             .arg("--")
             .args(&paths)
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(UserError::TrashFailed.into())
-        }
+            .output();
+        let reason = match output {
+            Ok(output) if output.status.success() => return Ok(()),
+            Ok(output) => trash_reason(&String::from_utf8_lossy(&output.stderr)),
+            Err(e) => Some(format!("gio: {e}")),
+        };
+        let error = String::from(UserError::TrashFailed);
+        Err(match reason {
+            Some(reason) => format!("{error}:{reason}"),
+            None => error,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1969,6 +1986,22 @@ mod tests {
         };
         value.truncate(usize::try_from(size).unwrap_or(0));
         value
+    }
+
+    #[test]
+    fn a_trash_failure_keeps_the_reason_gio_gave() {
+        let stderr = "aviso qualquer\n\
+            gio: file:///mnt/a%20b.txt: Trashing on system internal mounts is not supported\n\
+            gio: file:///mnt/c: Outro motivo\n";
+        assert_eq!(
+            trash_reason(stderr).unwrap(),
+            "a b.txt: Trashing on system internal mounts is not supported"
+        );
+        assert_eq!(
+            trash_reason("algo deu errado\n").unwrap(),
+            "algo deu errado"
+        );
+        assert_eq!(trash_reason("\n"), None);
     }
 
     #[test]
