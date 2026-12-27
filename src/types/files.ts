@@ -115,6 +115,8 @@ export type ResolvedTheme = "light" | "dark";
 /** Visual style: Cascade's own look, GNOME (Adwaita), Plasma (Breeze), or match the running desktop. */
 /** "system" = Match desktop: the user's own desktop colors, icons and fonts. */
 export type StylePreference = "system" | "cascade";
+/** Corners of the window: "auto" = like the desktop's windows, and square in tiling window managers. */
+export type CornerPreference = "auto" | "round" | "square";
 /** The look actually applied: Cascade's, or GNOME/Plasma shapes for Match desktop. */
 export type ResolvedStyle = "cascade" | "adwaita" | "breeze";
 export type ThemeMode = ResolvedTheme;
@@ -379,6 +381,8 @@ export interface ThemePalette {
   accentFg: string | null;
   /** How solid a frosted window is, from 0 to 255; null = the desktop doesn't say. */
   glassAlpha: number | null;
+  /** Corner radius of the desktop's own windows, in pixels; null = the desktop doesn't say. */
+  windowRadius: number | null;
 }
 
 export interface GlassStatus {

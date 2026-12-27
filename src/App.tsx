@@ -31,6 +31,7 @@ import { TraditionalView } from "./components/TraditionalView";
 import type {
   ClipboardState,
   ColumnData,
+  CornerPreference,
   ContextMenuState,
   FolderIcon,
   DialogState,
@@ -60,6 +61,7 @@ import type {
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
 import { cssVarColor } from "./utils/cssColor";
+import { parseCornerPref, windowRadius } from "./utils/corners";
 import { glassOpacity } from "./utils/glass";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
@@ -123,6 +125,10 @@ export default function App() {
   const [showPreview, setShowPreview] = useState(true);
   const [themePref, setThemePref] = useState<ThemePreference>(readStoredThemePref);
   const [stylePref, setStylePref] = useState<StylePreference>(readStoredStylePref);
+  const [cornerPref, setCornerPref] = useState<CornerPreference>(() =>
+    parseCornerPref(localStorage.getItem("cascade-corners")),
+  );
+  const [windowTiled, setWindowTiled] = useState(false);
   const [glassPref, setGlassPref] = useState<boolean | null>(readStoredGlassPref);
   const [glassSupported, setGlassSupported] = useState(false);
   const [systemIconsPref, setSystemIconsPref] = useState<boolean>(readStoredSystemIconsPref);
@@ -1355,6 +1361,34 @@ export default function App() {
     systemPrefs.paletteDark,
   ]);
 
+  // The desktop frames the window by its own mode, whatever the one chosen in Cascade.
+  const desktopPalette = systemTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
+  const ownRadius = windowRadius(cornerPref, windowTiled, desktopPalette?.windowRadius ?? null);
+
+  useEffect(() => {
+    localStorage.setItem("cascade-corners", cornerPref);
+  }, [cornerPref]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let changed = false;
+    const unlisten = listen<boolean>("window-tiled", (ev) => {
+      changed = true;
+      setWindowTiled(ev.payload);
+    });
+    // Asked only once listening, so no change is missed in between.
+    unlisten
+      .then(() => api.windowTiled())
+      .then((tiled) => {
+        if (!cancelled && !changed) setWindowTiled(tiled);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+
   const glassEnabled = glassPref ?? systemPrefs.desktop === "cosmic";
 
   useEffect(() => {
@@ -1368,8 +1402,11 @@ export default function App() {
   useEffect(() => {
     if (!systemPrefsLoaded) return;
     const root = document.documentElement;
+    // Set over the style's own radius, for the page and for what is painted under it.
+    if (ownRadius !== null) root.style.setProperty("--window-radius", `${ownRadius}px`);
+    else root.style.removeProperty("--window-radius");
     const radius =
-      parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12;
+      ownRadius ?? (parseFloat(getComputedStyle(root).getPropertyValue("--window-radius")) || 12);
     const palette = resolvedTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
     const opacity = glassOpacity(palette?.glassAlpha);
     root.style.setProperty("--glass-surface", `${opacity.surface * 100}%`);
@@ -1399,6 +1436,7 @@ export default function App() {
     };
   }, [
     glassEnabled,
+    ownRadius,
     resolvedStyle,
     resolvedTheme,
     stylePref,
@@ -1833,6 +1871,8 @@ export default function App() {
         }}
         onThemePref={setThemePref}
         onStylePref={setStylePref}
+        cornerPref={cornerPref}
+        onCornerPref={setCornerPref}
         glassSupported={glassSupported}
         glassEnabled={glassEnabled}
         onToggleGlass={() => setGlassPref(!glassEnabled)}

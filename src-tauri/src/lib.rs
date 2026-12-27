@@ -16,6 +16,8 @@ mod safe_fs;
 mod system;
 #[cfg(test)]
 mod test_dir;
+#[cfg(target_os = "linux")]
+mod tiling;
 mod user_error;
 
 #[cfg(target_os = "linux")]
@@ -404,6 +406,19 @@ struct GlassStatus {
     active: bool,
 }
 
+/// Whether a tiling window manager holds the window. Changes come as `window-tiled`.
+#[tauri::command]
+fn window_tiled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        tiling::held()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Requests (or drops) compositor blur behind the window, and paints the window
 /// with `glass` or `solid`, depending on whether there is blur. Runs on the GTK
 /// main thread, which owns the window's Wayland surface.
@@ -480,6 +495,8 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             backdrop::install(&win);
+            #[cfg(target_os = "linux")]
+            tiling::install(&win);
 
             // Garantia: a janela nunca fica escondida se o frontend demorar.
             let fallback = win.clone();
@@ -510,6 +527,7 @@ pub fn run() {
             show_main_window,
             reset_window_size,
             set_window_glass,
+            window_tiled,
             fs_ops::list_directory,
             fs_ops::get_file_preview,
             fs_ops::render_pdf_page,

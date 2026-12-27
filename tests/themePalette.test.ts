@@ -19,6 +19,7 @@ const palette = (over: Partial<ThemePalette> = {}): ThemePalette => ({
   accent: null,
   accentFg: null,
   glassAlpha: null,
+  windowRadius: null,
   ...over,
 });
 

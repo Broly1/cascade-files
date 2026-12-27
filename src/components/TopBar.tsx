@@ -27,6 +27,7 @@ import {
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { LANGUAGE_OPTIONS, useI18n } from "../i18n";
 import type {
+  CornerPreference,
   LanguagePreference,
   ResolvedTheme,
   SearchScope,
@@ -85,6 +86,8 @@ interface Props {
   onToggleTheme: () => void;
   onThemePref: (pref: ThemePreference) => void;
   onStylePref: (pref: StylePreference) => void;
+  cornerPref: CornerPreference;
+  onCornerPref: (pref: CornerPreference) => void;
   glassSupported: boolean;
   glassEnabled: boolean;
   onToggleGlass: () => void;
@@ -511,6 +514,19 @@ export function TopBar(p: Props) {
                     value: opt.value,
                     label: opt.value === "system" ? t("languageSystem") : (opt.label ?? opt.value),
                   }))}
+                />
+              </div>
+              <div className="pop-row">
+                <span>{t("cornersLabel")}</span>
+                <Dropdown<CornerPreference>
+                  value={p.cornerPref}
+                  ariaLabel={t("cornersLabel")}
+                  onChange={p.onCornerPref}
+                  options={[
+                    { value: "auto", label: t("cornersAuto") },
+                    { value: "round", label: t("cornersRound") },
+                    { value: "square", label: t("cornersSquare") },
+                  ]}
                 />
               </div>
               {p.stylePref !== "cascade" && (

@@ -47,6 +47,8 @@ pub struct ThemePalette {
     pub accent_fg: Option<String>,
     /// How solid a frosted window is, from 0 to 255, when the desktop says.
     pub glass_alpha: Option<u8>,
+    /// Corner radius of the desktop's own windows, in pixels, when the desktop says.
+    pub window_radius: Option<u8>,
 }
 
 impl ThemePalette {
@@ -429,6 +431,7 @@ fn palette_from_gtk_colors(defs: &HashMap<String, String>, source: &str) -> Them
             "selected_fg_color",
         ]),
         glass_alpha: None,
+        window_radius: None,
     }
 }
 
@@ -701,6 +704,7 @@ fn kde_palette(kdeglobals: &str) -> Option<ThemePalette> {
         accent,
         accent_fg: color("Colors:Selection", "ForegroundNormal"),
         glass_alpha: None,
+        window_radius: None,
     })
 }
 
@@ -751,6 +755,7 @@ fn lxqt_palette(conf: &str) -> Option<ThemePalette> {
         accent: c("highlight_color"),
         accent_fg: c("highlighted_text_color"),
         glass_alpha: None,
+        window_radius: None,
     })
 }
 
@@ -922,6 +927,17 @@ fn cosmic_setting(theme: &str, key: &str) -> Option<Ron> {
         .and_then(|s| Ron::parse(&s))
 }
 
+/// The radius COSMIC gives its windows, from the Round, Slightly round or Square
+/// style. Its compositor widens the theme's small radius, unless it is nearly square.
+fn cosmic_window_radius(radii: &Ron) -> Option<u8> {
+    let Some(Ron::Struct(corners)) = radii.get("radius_s") else {
+        return None;
+    };
+    let small = corners.first()?.1.num()?;
+    let radius = if small < 4.0 { small } else { small + 4.0 };
+    Some(radius.round() as u8)
+}
+
 /// COSMIC's light or dark theme as a palette.
 fn cosmic_palette(get: impl Fn(&str) -> Option<Ron>) -> Option<ThemePalette> {
     let background = get("background")?;
@@ -951,6 +967,7 @@ fn cosmic_palette(get: impl Fn(&str) -> Option<Ron>) -> Option<ThemePalette> {
         glass_alpha: c(&glass, &["base"])
             .and_then(|css| Rgba::parse_css(&css))
             .map(|color| (color.a * 255.0).round() as u8),
+        window_radius: get("corner_radii").as_ref().and_then(cosmic_window_radius),
     })
 }
 
@@ -1192,6 +1209,22 @@ mod tests {
             Some("rgba(34, 22, 9, 0.200)")
         );
         assert_eq!(Ron::parse("\"#123\"").unwrap().color(), None);
+    }
+
+    #[test]
+    fn cosmic_windows_follow_the_corner_style() {
+        let radius = |small: &str| {
+            let radii = format!(
+                "(radius_0: (0.0, 0.0, 0.0, 0.0), radius_s: ({small}, {small}, {small}, {small}),)"
+            );
+            cosmic_window_radius(&Ron::parse(&radii).unwrap())
+        };
+        assert_eq!(radius("8.0"), Some(12)); // Round
+        assert_eq!(radius("2.0"), Some(2)); // Square
+        assert_eq!(
+            cosmic_window_radius(&Ron::parse("(radius_s: 8.0)").unwrap()),
+            None
+        );
     }
 
     #[test]
