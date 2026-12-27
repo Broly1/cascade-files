@@ -938,6 +938,37 @@ fn cosmic_window_radius(radii: &Ron) -> Option<u8> {
     Some(radius.round() as u8)
 }
 
+/// Which windows COSMIC's compositor cuts to the corners of its style ("Match system
+/// corners" in its settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowClip {
+    pub floating: bool,
+    pub tiled: bool,
+}
+
+/// Both are on until the user turns them off, and nothing is written until then.
+fn cosmic_window_clip(settings: Option<&Ron>) -> WindowClip {
+    let on = |key| !matches!(settings.and_then(|s| s.get(key)), Some(Ron::Word(w)) if w == "false");
+    WindowClip {
+        floating: on("clip_floating_windows"),
+        tiled: on("clip_tiled_windows"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn detect_window_clip(desktop: &str) -> Option<WindowClip> {
+    (desktop == "cosmic").then(|| {
+        cosmic_window_clip(
+            cosmic_setting("com.system76.CosmicComp", "appearance_settings").as_ref(),
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn detect_window_clip(_desktop: &str) -> Option<WindowClip> {
+    None
+}
+
 /// COSMIC's light or dark theme as a palette.
 fn cosmic_palette(get: impl Fn(&str) -> Option<Ron>) -> Option<ThemePalette> {
     let background = get("background")?;
@@ -1209,6 +1240,22 @@ mod tests {
             Some("rgba(34, 22, 9, 0.200)")
         );
         assert_eq!(Ron::parse("\"#123\"").unwrap().color(), None);
+    }
+
+    #[test]
+    fn cosmic_cuts_windows_unless_told_not_to() {
+        let clip = |settings: Option<&str>| {
+            let parsed = settings.map(|s| Ron::parse(s).unwrap());
+            let clip = cosmic_window_clip(parsed.as_ref());
+            (clip.floating, clip.tiled)
+        };
+        assert_eq!(clip(None), (true, true));
+        assert_eq!(
+            clip(Some(
+                "(clip_floating_windows: false, clip_tiled_windows: true, shadow_tiled_windows: false)"
+            )),
+            (false, true)
+        );
     }
 
     #[test]

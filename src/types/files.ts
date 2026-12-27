@@ -363,6 +363,8 @@ export interface SystemPreferences {
   /** The user's own theme colors, light and dark (either may be missing). */
   paletteLight: ThemePalette | null;
   paletteDark: ThemePalette | null;
+  /** COSMIC only: which windows its compositor is set to cut to its own corners. */
+  windowClip: { floating: boolean; tiled: boolean } | null;
 }
 
 /** One set of the user's theme colors, each as CSS; null = the theme doesn't say. */

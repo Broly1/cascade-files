@@ -160,6 +160,8 @@ pub struct SystemPreferences {
     /// The user's own theme colors (light and dark), for "Match desktop".
     pub palette_light: Option<crate::palette::ThemePalette>,
     pub palette_dark: Option<crate::palette::ThemePalette>,
+    /// COSMIC only: which windows its compositor is set to cut to its own corners.
+    pub window_clip: Option<crate::palette::WindowClip>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

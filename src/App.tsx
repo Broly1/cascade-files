@@ -62,7 +62,7 @@ import type {
 } from "./types/files";
 import { parentOf, sortEntries } from "./utils/format";
 import { cssVarColor } from "./utils/cssColor";
-import { parseCornerPref, windowRadius } from "./utils/corners";
+import { cornersCut, parseCornerPref, windowRadius } from "./utils/corners";
 import { glassOpacity } from "./utils/glass";
 import { describeUserError } from "./utils/userError";
 import { isVirtual } from "./utils/isVirtual";
@@ -148,6 +148,7 @@ export default function App() {
     iconTheme: null,
     paletteLight: null,
     paletteDark: null,
+    windowClip: null,
   });
   const [systemPrefsLoaded, setSystemPrefsLoaded] = useState(false);
   // What the first frame needs; the window stays hidden until all are settled.
@@ -1371,7 +1372,8 @@ export default function App() {
 
   // The desktop frames the window by its own mode, whatever the one chosen in Cascade.
   const desktopPalette = systemTheme === "dark" ? systemPrefs.paletteDark : systemPrefs.paletteLight;
-  const ownRadius = windowRadius(cornerPref, windowTiled, desktopPalette?.windowRadius ?? null);
+  const cut = cornersCut(systemPrefs.windowClip, windowTiled, glassSupported);
+  const ownRadius = windowRadius(cornerPref, windowTiled, desktopPalette?.windowRadius ?? null, cut);
 
   useEffect(() => {
     localStorage.setItem("cascade-corners", cornerPref);

@@ -2378,6 +2378,7 @@ pub(crate) fn collect_system_preferences() -> SystemPreferences {
         icon_theme: crate::icons::detect_icon_theme(),
         palette_light: palettes.light,
         palette_dark: palettes.dark,
+        window_clip: crate::palette::detect_window_clip(desktop),
     }
 }
 
@@ -2634,6 +2635,7 @@ mod appearance_watch {
             "com.system76.CosmicTheme.Dark",
             "com.system76.CosmicTheme.Light",
             "com.system76.CosmicTk",
+            "com.system76.CosmicComp",
         ] {
             // v2 is COSMIC's current theme format, v1 the older one
             for v in ["v1", "v2"] {
