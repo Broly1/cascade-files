@@ -41,6 +41,8 @@ const VIRTUAL: &[&str] = &[
 /// Um servidor que sumiu pode prender para sempre quem pergunta por um arquivo.
 const REMOTE: &[&str] = &["9p", "afs", "ceph", "cifs", "ncpfs", "nfs", "nfs4", "smb3"];
 const QUICK: Duration = Duration::from_millis(800);
+/// Por um disco que já respondeu vale esperar mais, mas não tanto que a tela pareça presa.
+const KNOWN: Duration = Duration::from_secs(3);
 /// Um disco que dormia, ou uma rede ruim, pode levar alguns segundos.
 const SLOW: Duration = Duration::from_secs(10);
 
@@ -103,8 +105,10 @@ impl<A: Clone> Question<A> {
 pub(crate) struct Network<A> {
     /// Um servidor mudo prende quem pergunta: há no máximo uma pergunta por disco.
     asking: Mutex<HashMap<PathBuf, Arc<Question<A>>>>,
-    /// Os que responderam da última vez. Por eles vale esperar mais.
+    /// Os que responderam da última vez.
     awake: Mutex<HashSet<PathBuf>>,
+    /// O que `wait_missing` trouxe, para a lista refeita em seguida não perguntar de novo.
+    fresh: Mutex<HashMap<PathBuf, (Instant, A)>>,
 }
 
 impl<A> Default for Network<A> {
@@ -112,6 +116,7 @@ impl<A> Default for Network<A> {
         Self {
             asking: Mutex::default(),
             awake: Mutex::default(),
+            fresh: Mutex::default(),
         }
     }
 }
@@ -128,6 +133,13 @@ pub struct WaitedDisks {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn answered<A>(points: Vec<PathBuf>, answers: Vec<Option<A>>) -> Vec<(PathBuf, A)> {
+    let pairs = points.into_iter().zip(answers);
+    pairs
+        .filter_map(|(point, answer)| Some((point, answer?)))
+        .collect()
 }
 
 impl<A: Clone + Send + 'static> Network<A> {
@@ -181,18 +193,37 @@ impl<A: Clone + Send + 'static> Network<A> {
             .collect()
     }
 
-    /// As respostas dos que respondem logo, ou que já responderam antes e só são lentos.
+    /// As respostas para a lista, que não pode demorar.
     pub(crate) fn ready(
+        self: &Arc<Self>,
+        points: &[PathBuf],
+        look: fn(&Path) -> A,
+    ) -> Vec<(PathBuf, A)> {
+        let fresh = std::mem::take(&mut *lock(&self.fresh));
+        let (mut ready, mut unknown) = (Vec::new(), Vec::new());
+        for point in points {
+            match fresh.get(point) {
+                Some((when, answer)) if when.elapsed() < KNOWN => {
+                    ready.push((point.clone(), answer.clone()));
+                }
+                _ => unknown.push(point.clone()),
+            }
+        }
+        let patience = |awake| if awake { KNOWN } else { QUICK };
+        let answers = self.ask_all(&unknown, patience, look);
+        ready.extend(answered(unknown, answers));
+        ready
+    }
+
+    /// As respostas para agir num item que está à vista: o disco dele respondeu há pouco.
+    pub(crate) fn patient(
         self: &Arc<Self>,
         points: &[PathBuf],
         look: fn(&Path) -> A,
     ) -> Vec<(PathBuf, A)> {
         let patience = |awake| if awake { SLOW } else { QUICK };
         let answers = self.ask_all(points, patience, look);
-        let ready = points.iter().zip(answers);
-        ready
-            .filter_map(|(point, answer)| Some((point.clone(), answer?)))
-            .collect()
+        answered(points.to_vec(), answers)
     }
 
     /// Dá mais tempo aos que ficaram de fora de `ready`.
@@ -209,8 +240,9 @@ impl<A: Clone + Send + 'static> Network<A> {
         let mut waited = WaitedDisks::default();
         let answers = self.ask_all(&missing, |_| SLOW, look);
         for (point, answer) in missing.iter().zip(answers) {
-            if answer.is_some() {
+            if let Some(answer) = answer {
                 waited.arrived = true;
+                lock(&self.fresh).insert(point.clone(), (Instant::now(), answer));
             } else {
                 let name = point.file_name().unwrap_or(point.as_os_str());
                 waited.silent.push(name.to_string_lossy().to_string());
@@ -300,6 +332,10 @@ mod tests {
             let waited = waiting.join().unwrap();
             assert!(waited.arrived && waited.silent.is_empty(), "{waited:?}");
         });
+        // Com o que ela trouxe, sem perguntar outra vez.
+        let asked = ASKED.load(Ordering::SeqCst);
+        assert_eq!(ready().len(), 2);
+        assert_eq!(ASKED.load(Ordering::SeqCst), asked);
         assert_eq!(ready(), ["files of /net/fast", "files of /net/nas"]);
         // Ninguém mais falta.
         let nothing = network.wait_missing(&points, look);
@@ -313,5 +349,13 @@ mod tests {
             drop(slow);
             assert_eq!(listing.join().unwrap().len(), 2);
         });
+
+        // Se ele some de vez, a lista não o espera muito, e agir nele também o diz.
+        let gone = SERVER.lock().unwrap();
+        let start = Instant::now();
+        assert_eq!(ready(), ["files of /net/fast"]);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(network.patient(&points, look).len(), 1);
+        drop(gone);
     }
 }

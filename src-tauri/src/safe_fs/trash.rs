@@ -58,11 +58,18 @@ impl Listed {
 
     /// A da pasta pessoal, sempre a primeira, e as dos discos que respondem agora.
     pub(crate) fn all() -> Vec<Self> {
+        Self::gather(|remote| network().ready(remote, look))
+    }
+
+    fn gather(ask: impl Fn(&[PathBuf]) -> Vec<(PathBuf, Vec<Self>)>) -> Vec<Self> {
         let mounted = mounts::mounted();
         let disks = Trash::with_disks(Trash::current(), &mounted.local);
         let mut all: Vec<Self> = disks.into_iter().map(Self::read).collect();
-        let answers = network().ready(&mounted.remote, look);
-        all.extend(answers.into_iter().flat_map(|(_, listed)| listed));
+        all.extend(
+            ask(&mounted.remote)
+                .into_iter()
+                .flat_map(|(_, listed)| listed),
+        );
         let mut seen = HashSet::new();
         all.retain(|listed| listed.trash.is_new(&mut seen));
         all
@@ -152,9 +159,9 @@ impl Trash {
         self.id.map_or(self.disk.is_none(), |id| seen.insert(id))
     }
 
-    /// As mesmas de `Listed::all`.
+    /// As mesmas de `Listed::all`, para agir nelas.
     pub(crate) fn all() -> Vec<Self> {
-        let all = Listed::all().into_iter();
+        let all = Listed::gather(|remote| network().patient(remote, look)).into_iter();
         all.map(|listed| listed.trash).collect()
     }
 
