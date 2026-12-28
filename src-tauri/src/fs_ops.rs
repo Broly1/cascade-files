@@ -1,3 +1,4 @@
+use crate::copy_data::copy_data;
 use crate::host::{followed, local_path, local_paths, real_path, real_string};
 use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
 use crate::paths::home_dir;
@@ -10,7 +11,7 @@ use crate::user_error::UserError;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -435,7 +436,7 @@ pub fn read_image_dimensions(path: &Path) -> Option<(u32, u32)> {
 }
 
 /// Traduz as recusas comuns do sistema; as demais passam como vieram.
-fn io_error(error: io::Error) -> String {
+pub(crate) fn io_error(error: io::Error) -> String {
     match error.raw_os_error() {
         Some(libc::EEXIST) => UserError::NameTaken.into(),
         Some(libc::ENAMETOOLONG) => UserError::NameTooLong.into(),
@@ -695,46 +696,19 @@ where
     if cancel.load(Ordering::Relaxed) {
         return Err(UserError::TransferCancelled.into());
     }
-    let mut reader = fs::File::open(src).map_err(io_error)?;
+    let reader = fs::File::open(src).map_err(io_error)?;
     let meta = reader.metadata().map_err(io_error)?;
     let mode = plain_mode(&meta);
     // Durante a cópia, ninguém lê o que a origem não deixava ler.
-    let mut writer = fs::OpenOptions::new()
+    let writer = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(mode | 0o600)
         .open(dst)
         .map_err(io_error)?;
-    let mut buf = vec![0u8; 1024 * 1024];
-    let mut copied = 0u64;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            drop(writer);
-            let _ = fs::remove_file(dst);
-            return Err(UserError::TransferCancelled.into());
-        }
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) => {
-                drop(writer);
-                let _ = fs::remove_file(dst);
-                return Err(io_error(e));
-            }
-        };
-        if let Err(e) = writer.write_all(&buf[..n]) {
-            drop(writer);
-            let _ = fs::remove_file(dst);
-            return Err(io_error(e));
-        }
-        copied = copied.saturating_add(n as u64);
-        on_chunk(n as u64);
-    }
-    if let Err(e) = writer.flush() {
-        drop(writer);
+    let copied = copy_data(&reader, &writer, cancel, &mut on_chunk).inspect_err(|_| {
         let _ = fs::remove_file(dst);
-        return Err(io_error(e));
-    }
+    })?;
     // Antes das permissões: um arquivo só de leitura não aceita atributos.
     copy_user_attributes(&reader, &writer);
     // Alguns sistemas de arquivos, como o FAT, não guardam permissões.

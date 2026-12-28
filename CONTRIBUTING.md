@@ -64,6 +64,7 @@ cascade-files/
 ├── src-tauri/                  # Rust backend (Tauri v2)
 │   └── src/
 │       ├── fs_ops.rs           # Directory listing, chunked copy/move, thumbnails, PDF/video previews
+│       ├── copy_data.rs        # File contents: instant clones and sparse files
 │       ├── system.rs           # Drives, storage analysis, GTK3 clipboard, tags, update check
 │       ├── host.rs             # Running commands on the host: Flatpak bridge, pkexec, AppImage environment
 │       ├── paths.rs            # Home, cache, data and config folders
