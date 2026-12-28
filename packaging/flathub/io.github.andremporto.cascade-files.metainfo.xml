@@ -60,6 +60,59 @@
     <binary>cascade-files</binary>
   </provides>
   <releases>
+    <release version="0.5.0" date="2026-12-28">
+      <description>
+        <ul>
+          <li>Pick exactly which caches to delete, and confirm the list by name before anything is removed. The list is scanned again before asking.</li>
+          <li>Caches and Trash items that show up after you looked are left out and announced, never deleted unseen.</li>
+          <li>The password is asked first; if it is cancelled, refused or cannot be asked at all, nothing of yours is deleted.</li>
+          <li>Mount points (including bind mounts and single mounted files) are never entered or deleted.</li>
+          <li>Behavior change: old files in /tmp are no longer selected by default.</li>
+          <li>Behavior change: ~/.cache/thumbnails, ~/.var/app/&lt;app&gt;/cache, Trash/files and Trash/info that are symbolic links (for example to another disk) are now left untouched.</li>
+          <li>Behavior change: a custom XDG_CACHE_HOME is only used if the folder itself is named as a cache (cache, *-cache, *_cache, *.cache) and does not cover your home folder; otherwise ~/.cache is used.</li>
+          <li>Symbolic links at ~/.cache (pointing to a folder not named as a cache), at ~/.var/app (pointing to a folder that is not a .var/app) and at Trash are left untouched. A linked Trash is explained instead of looking empty.</li>
+          <li>/tmp cleanup skips hidden, lock and PID files, and anything that arrived in the last 24 hours.</li>
+          <li>"Empty Trash" in the file manager follows the same rules as the cleaner: it refuses links and keeps restore info for files it could not delete.</li>
+          <li>Emptying the Trash now also removes your own read-only folders, shows failures in your language, and ignores files that were already gone.</li>
+          <li>"Delete permanently" follows those rules too: it refuses links, removes read-only folders and lists what failed in a window.</li>
+          <li>/tmp files known to be open or mapped in memory by one of your programs are kept. Not every program can be checked, so the confirmation asks you to close them first.</li>
+          <li>On Flatpak, the Trash and the cache folder used are the system ones.</li>
+          <li>Protected items (links and mounts) are reported as notices, not as failures.</li>
+          <li>The scan no longer promises space held by hard links or sparse files, and says when a size is only a minimum or an estimate.</li>
+          <li>The result tells apart a full, partial, stopped or fully protected cleanup, and the list is scanned again even if the cleanup fails.</li>
+          <li>F5 scans again while the cleaner is open.</li>
+          <li>The Trash counts items, not every file inside them.</li>
+          <li>Previews and thumbnails moved from a shared folder in /tmp, readable by other users, to ~/.cache/cascade-files/previews, readable only by you. The old folder is removed.</li>
+          <li>The administrator password is requested only through the system's own pkexec, never one found in PATH.</li>
+          <li>The update button opens only this project's GitHub pages, and says so when a link is refused.</li>
+          <li>Copies never get wider permissions than the original, not even while they are being written.</li>
+          <li>The local media server limits the size of requests, the time to send them and the number of connections.</li>
+          <li>A blank name is explained, and pressing Enter twice no longer reports an error for a folder that was created or opens what is behind the window.</li>
+          <li>Dialogs show why a name was refused, close by clicking outside, and cannot be closed halfway through a request.</li>
+          <li>Naming errors, the most common copy and move failures (missing item, no permission, read-only or full disk), ejecting, terminal, rotation and conversion errors are shown in your language.</li>
+          <li>Delete, cut, copy and drag only act on items you can see: a search no longer leaves hidden items selected.</li>
+          <li>Moving falls back to copy and delete only across disks, and keeps in the source whatever was not copied.</li>
+          <li>Copies, and moves to another disk, keep the dates of files, folders and links, and the attributes programs store in them (user.*).</li>
+          <li>A copy only gets its name once it is complete. If Cascade is closed or killed halfway, what is left is a hidden .cascade-partial-… item, not a file or folder that looks whole.</li>
+          <li>A copy or move that fails says which file it was.</li>
+          <li>A copy that fails or is cancelled removes its partial result. Pipes and sockets are refused instead of hanging the copy.</li>
+          <li>A Filee conversion can be cancelled.</li>
+          <li>The disk with the system is listed once, as File System, however it is divided: a partition mounted at several folders (such as Btrfs subvolumes) no longer shows up as log or another system folder.</li>
+          <li>On Flatpak, File System shows your computer's own root, not the sandbox's, with the real paths. It needs a recent Flatpak (1.17 or later).</li>
+          <li>The Trash also shows, restores and empties what was deleted on other connected disks, such as a USB drive. The cleaner counts it too.</li>
+          <li>Where there is no Trash, such as some network folders, Cascade asks whether to delete permanently instead of only failing.</li>
+          <li>A network drive that is slow to answer no longer goes missing from the Trash: its items appear once it answers, and until then the Trash and the cleaner say which drive is silent.</li>
+          <li>The settings menu scrolls when it is taller than the window, so its last options can always be reached.</li>
+          <li>Flatpak: network folders opened through GNOME (gvfs) can now be used.</li>
+          <li>When an item cannot be moved to the Trash, the message includes the reason the system gave.</li>
+          <li>Restore, delete and empty run one at a time, and the list is refreshed even when they fail.</li>
+          <li>A double click no longer confirms a deletion, and removing a tag asks first.</li>
+          <li>On window managers such as Sway, i3, Hyprland, niri, Mango and Umbriel, the corners are the ones set there, square or rounded, with no gap inside the border. On COSMIC they follow the Round, Slightly round or Square style.</li>
+          <li>The sidebar can be used with the keyboard.</li>
+          <li>Enter and Space on a focused button only activate that button.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-23">
       <description>
         <p>Rotate active systemd journal logs before vacuuming, clean orphaned old machine-id journal directories, and only mark privileged cleaner categories as cleaned when space is actually freed.</p>

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-28
+
 ### Cleaner
 
 - Pick exactly which caches to delete, and confirm the list by name before anything is removed. The list is scanned again before asking.
