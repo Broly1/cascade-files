@@ -62,10 +62,10 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
       - name: Lint Rust
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       # Fica fora da suíte porque só o root cria um bind mount.
       - name: Check that mounted folders are never cleaned
@@ -78,7 +78,7 @@ jobs:
           sudo mount --bind "$root/docs/thesis.txt" "$root/app/file"
           sudo mount --bind "$root/docs" "$root/Trash/files"
           # O cargo termina bem mesmo sem achar o teste: exige que um tenha passado.
-          CASCADE_BIND_ROOT="$root" cargo test --manifest-path src-tauri/Cargo.toml --lib -- \
+          CASCADE_BIND_ROOT="$root" cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- \
             --ignored --exact safe_fs::tests::mounts_are_left_alone | tee mounts.log
           grep -q "1 passed" mounts.log
           sudo umount "$root/app/mnt" "$root/app/file" "$root/Trash/files"
