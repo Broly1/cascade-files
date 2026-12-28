@@ -13,6 +13,7 @@ import { IssuesDialog } from "./components/IssuesDialog";
 import { useCleaner } from "./hooks/useCleaner";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useSilentDisks } from "./hooks/useSilentDisks";
+import { useTransferQuestions } from "./hooks/useTransferQuestions";
 import { useTrash } from "./hooks/useTrash";
 import { GalleryView } from "./components/GalleryView";
 import { MillerColumns } from "./components/MillerColumns";
@@ -29,6 +30,7 @@ import { StorageView } from "./components/StorageView";
 import { TabBar } from "./components/TabBar";
 import { TopBar } from "./components/TopBar";
 import { TraditionalView } from "./components/TraditionalView";
+import { TransferQuestionDialog } from "./components/TransferQuestionDialog";
 import type {
   ClipboardState,
   ColumnData,
@@ -940,14 +942,14 @@ export default function App() {
     pasting.current = true;
     try {
       if (sourceMode === "cut") {
-        await api.moveEntries(sourcePaths, targetDir, t("copyLabel"));
+        const { skipped } = await api.moveEntries(sourcePaths, targetDir, t("copyLabel"));
         setClipboard({ mode: "copy", paths: [] });
         setOsHasFiles(false);
         api.setSystemClipboard([], false).catch(() => {});
-        notify(t("itemsMoved"));
+        notify(skipped ? t("transferSkipped", { count: skipped }) : t("itemsMoved"));
       } else {
-        await api.copyEntries(sourcePaths, targetDir, t("copyLabel"));
-        notify(t("itemsPasted"));
+        const { skipped } = await api.copyEntries(sourcePaths, targetDir, t("copyLabel"));
+        notify(skipped ? t("transferSkipped", { count: skipped }) : t("itemsPasted"));
       }
     } catch (e) {
       notifyError(e);
@@ -965,6 +967,8 @@ export default function App() {
     reload: reloadColumns,
     askDelete: (entries) => setDialog({ type: "confirmDeleteWithoutTrash", entries }),
   });
+
+  const transferQuestions = useTransferQuestions();
 
   const silentDisks = useSilentDisks(inTrash, reloadColumns);
 
@@ -1081,11 +1085,19 @@ export default function App() {
     if (!shouldCopy && paths.every((p) => parentOf(p) === destPath)) return;
     try {
       if (shouldCopy) {
-        await api.copyEntries(paths, destPath, t("copyLabel"));
-        notify(t("itemsCopiedToast", { count: paths.length }));
+        const { skipped } = await api.copyEntries(paths, destPath, t("copyLabel"));
+        notify(
+          skipped
+            ? t("transferSkipped", { count: skipped })
+            : t("itemsCopiedToast", { count: paths.length }),
+        );
       } else {
-        await api.moveEntries(paths, destPath, t("copyLabel"));
-        notify(t("itemsMovedToast", { count: paths.length }));
+        const { skipped } = await api.moveEntries(paths, destPath, t("copyLabel"));
+        notify(
+          skipped
+            ? t("transferSkipped", { count: skipped })
+            : t("itemsMovedToast", { count: paths.length }),
+        );
       }
     } catch (e) {
       notifyError(e);
@@ -2167,6 +2179,13 @@ export default function App() {
           messages={trash.failure.issues}
           variant="error"
           onClose={trash.dismissFailure}
+        />
+      )}
+      {transferQuestions.question && (
+        <TransferQuestionDialog
+          key={`${transferQuestions.question.id}/${transferQuestions.question.number}`}
+          asked={transferQuestions.question}
+          onAnswer={(reply) => transferQuestions.answer(transferQuestions.question!, reply)}
         />
       )}
       {Object.values(transfers).some(

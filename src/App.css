@@ -1329,6 +1329,14 @@ img.gallery-media {
   font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
+/* perguntas de uma cópia em andamento */
+.transfer-reason { overflow-wrap: anywhere; user-select: text; }
+.transfer-all {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  margin-top: 10px; font-size: 12.5px; cursor: pointer;
+}
+.modal-dlg .transfer-actions { flex-wrap: wrap; }
+
 /* file transfer progress */
 .transfer-stack {
   position: fixed; right: 16px; bottom: 38px; z-index: 45;

@@ -19,7 +19,7 @@ pub(crate) trait Visitor {
     fn file(&mut self, path: &Path, shown: &Path, meta: &fs::Metadata);
 
     /// Uma subpasta em que se vai entrar, antes de abri-la.
-    fn before_open(&mut self, _path: &Path, _meta: &fs::Metadata) {}
+    fn before_open(&mut self, _path: &Path, _shown: &Path, _meta: &fs::Metadata) {}
 
     /// Uma subpasta que não pôde ser aberta.
     fn unopened(&mut self, _path: &Path, shown: &Path, error: &io::Error) {
@@ -86,7 +86,7 @@ fn visit(
         visitor.issues().push(issue);
         return None;
     }
-    visitor.before_open(path, &meta);
+    visitor.before_open(path, shown, &meta);
     let opened = open_dir_nofollow(path).and_then(|handle| {
         // Sem permissão de busca não haveria como voltar por "..".
         fs::metadata(fd_path(&handle).join(".."))?;

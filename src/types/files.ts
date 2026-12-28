@@ -407,6 +407,28 @@ export interface UpdateInfo {
   skippedFlatpak: boolean;
 }
 
+/** O que uma cópia pergunta no meio do caminho; ver src-tauri/src/transfer.rs. */
+export interface TransferQuestion {
+  id: string;
+  number: number;
+  kind: "copy" | "move";
+  question: { about: "failed"; error: string; canRetry: boolean; multiple: boolean };
+}
+
+export type TransferChoice = "cancel" | "retry" | "skip";
+
+export interface TransferAnswer {
+  choice: TransferChoice;
+  /** Vale também para as próximas perguntas iguais. */
+  all: boolean;
+}
+
+export interface Transferred {
+  entries: FileEntry[];
+  /** Quantos itens a pessoa mandou deixar de fora. */
+  skipped: number;
+}
+
 export interface TransferProgress {
   id: string;
   kind: "copy" | "move";

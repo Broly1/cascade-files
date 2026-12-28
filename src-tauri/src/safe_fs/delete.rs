@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// O que uma exclusão fez.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -62,6 +62,25 @@ struct Deletion<'a> {
     read_only: ReadOnly,
     /// Se presente, só saem os arquivos que continuam iguais a um destes.
     only: Option<&'a HashSet<Stamp>>,
+    /// O que fica de qualquer jeito, com tudo o que houver dentro.
+    kept: Option<&'a HashSet<PathBuf>>,
+}
+
+/// `path` é um dos itens de `kept`, ou está dentro de um deles?
+pub(crate) fn is_kept(path: &Path, kept: &HashSet<PathBuf>) -> bool {
+    !kept.is_empty() && path.ancestors().any(|path| kept.contains(path))
+}
+
+impl Deletion<'_> {
+    /// O item fica, e isso é relatado?
+    fn spares(&mut self, shown: &Path) -> bool {
+        let spared = self.kept.is_some_and(|kept| is_kept(shown, kept));
+        if spared {
+            let issue = path_issue(IssueKind::Busy, shown);
+            self.done.issues.push(issue);
+        }
+        spared
+    }
 }
 
 impl Visitor for Deletion<'_> {
@@ -70,6 +89,9 @@ impl Visitor for Deletion<'_> {
     }
 
     fn file(&mut self, path: &Path, shown: &Path, meta: &fs::Metadata) {
+        if self.spares(shown) {
+            return;
+        }
         if self.only.is_some_and(|only| !only.contains(&stamp(meta))) {
             let issue = path_issue(IssueKind::Busy, shown);
             self.done.issues.push(issue);
@@ -92,13 +114,17 @@ impl Visitor for Deletion<'_> {
         }
     }
 
-    fn before_open(&mut self, path: &Path, meta: &fs::Metadata) {
-        if self.read_only == ReadOnly::Unlock {
+    fn before_open(&mut self, path: &Path, shown: &Path, meta: &fs::Metadata) {
+        let kept = self.kept.is_some_and(|kept| is_kept(shown, kept));
+        if self.read_only == ReadOnly::Unlock && !kept {
             unlock_dir(path, meta);
         }
     }
 
     fn unopened(&mut self, path: &Path, shown: &Path, error: &io::Error) {
+        if self.spares(shown) {
+            return;
+        }
         // Pasta vazia sem permissão de leitura ainda pode ser removida.
         match fs::remove_dir(path) {
             Ok(()) => self.done.removed += 1,
@@ -107,6 +133,9 @@ impl Visitor for Deletion<'_> {
     }
 
     fn leave(&mut self, path: &Path, shown: &Path, issues_before: usize) {
+        if self.spares(shown) {
+            return;
+        }
         match fs::remove_dir(path) {
             Ok(()) => self.done.removed += 1,
             // "Pasta não vazia" é só consequência de uma falha já relatada.
@@ -144,6 +173,7 @@ pub(super) fn clear_open(
         done: Deleted::default(),
         read_only,
         only: None,
+        kept: None,
     };
     walk(handle, shown, device, &mut deletion);
     deletion.done
@@ -160,17 +190,23 @@ pub(super) fn remove_shown_as(path: &Path, shown: &Path, read_only: ReadOnly) ->
         done: Deleted::default(),
         read_only,
         only: None,
+        kept: None,
     };
     run(path, shown, deletion)
 }
 
 /// Apaga o que já foi copiado. O que surgiu ou mudou depois fica, com as pastas
-/// que o contêm, e é relatado.
-pub(crate) fn remove_copied(path: &Path, copied: &HashSet<Stamp>) -> Deleted {
+/// que o contêm, e é relatado, assim como o que está em `kept`.
+pub(crate) fn remove_copied(
+    path: &Path,
+    copied: &HashSet<Stamp>,
+    kept: &HashSet<PathBuf>,
+) -> Deleted {
     let deletion = Deletion {
         done: Deleted::default(),
         read_only: ReadOnly::Unlock,
         only: Some(copied),
+        kept: Some(kept),
     };
     run(path, path, deletion)
 }
@@ -187,7 +223,7 @@ fn run(path: &Path, shown: &Path, mut deletion: Deletion<'_>) -> Deleted {
     if let Some(kind) = dir_refusal(path) {
         return Deleted::refused(path_issue(kind, shown));
     }
-    deletion.before_open(path, &meta);
+    deletion.before_open(path, shown, &meta);
     match open_dir_nofollow(path) {
         Ok(handle) => {
             walk(handle, shown, meta.dev(), &mut deletion);

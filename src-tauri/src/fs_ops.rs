@@ -1,14 +1,15 @@
 use crate::copy_data::copy_data;
 use crate::host::{followed, local_path, local_paths, real_path, real_string};
-use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo, TransferProgress};
+use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo};
 use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
-use crate::safe_fs::delete::{ReadOnly, Stamp, remove, remove_copied, stamp};
+use crate::safe_fs::delete::{ReadOnly, Stamp, is_kept, remove, remove_copied, stamp};
 use crate::safe_fs::fsutil::{is_gone, is_writable_dir};
 use crate::safe_fs::mounts::WaitedDisks;
 use crate::safe_fs::trash::{self, Listed, Trash};
+use crate::transfer::{Job, Next};
 use crate::user_error::UserError;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -18,25 +19,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
-
-static TRANSFER_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
-static NEXT_TRANSFER_ID: AtomicU64 = AtomicU64::new(1);
-
-fn transfer_registry() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
-    TRANSFER_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-#[tauri::command]
-pub fn cancel_transfer(id: String) {
-    if let Ok(guard) = transfer_registry().lock()
-        && let Some(flag) = guard.get(&id)
-    {
-        flag.store(true, Ordering::Relaxed);
-    }
-}
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RECENT_PATH: &str = "cascade://recent";
 pub const TRASH_PATH: &str = "cascade://trash";
@@ -449,7 +432,7 @@ pub(crate) fn io_error(error: io::Error) -> String {
 }
 
 /// Diz no erro de qual item ele é: numa pasta grande, só o motivo não ajuda.
-fn about(path: &Path, error: String) -> String {
+pub(crate) fn about(path: &Path, error: String) -> String {
     let Some(name) = path.file_name() else {
         return error;
     };
@@ -502,111 +485,6 @@ pub fn unique_dest_path(dest_dir: &Path, file_name: &str, copy_label: &str) -> P
             return c;
         }
         n += 1;
-    }
-}
-
-struct TransferTracker<'a> {
-    app: Option<&'a tauri::AppHandle>,
-    id: String,
-    kind: &'static str,
-    bytes_done: u64,
-    bytes_total: u64,
-    files_done: u64,
-    files_total: u64,
-    current_file: String,
-    started: Instant,
-    last_emit: Instant,
-}
-
-impl<'a> TransferTracker<'a> {
-    fn new(
-        app: Option<&'a tauri::AppHandle>,
-        id: String,
-        kind: &'static str,
-        bytes_total: u64,
-        files_total: u64,
-    ) -> Self {
-        let now = Instant::now();
-        Self {
-            app,
-            id,
-            kind,
-            bytes_done: 0,
-            bytes_total,
-            files_done: 0,
-            files_total,
-            current_file: String::new(),
-            started: now,
-            last_emit: now
-                .checked_sub(std::time::Duration::from_millis(200))
-                .unwrap_or(now),
-        }
-    }
-
-    fn emit(&mut self, force: bool, done: bool, cancelled: bool) {
-        let Some(app) = self.app else {
-            return;
-        };
-        if !force && self.last_emit.elapsed().as_millis() < 120 {
-            return;
-        }
-        self.last_emit = Instant::now();
-        let elapsed = self.started.elapsed().as_secs_f64();
-        let bps = if elapsed > 0.05 {
-            (self.bytes_done as f64 / elapsed) as u64
-        } else {
-            0
-        };
-        let _ = app.emit(
-            "transfer-progress",
-            TransferProgress {
-                id: self.id.clone(),
-                kind: self.kind.to_string(),
-                current_file: self.current_file.clone(),
-                bytes_done: self.bytes_done,
-                bytes_total: self.bytes_total,
-                files_done: self.files_done,
-                files_total: self.files_total,
-                bytes_per_sec: bps,
-                done,
-                cancelled,
-            },
-        );
-    }
-}
-
-fn measure_tree(
-    p: &Path,
-    cancel: &AtomicBool,
-    visited: &mut HashSet<PathBuf>,
-) -> Result<(u64, u64), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(UserError::TransferCancelled.into());
-    }
-    let sym = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-    if sym.file_type().is_symlink() {
-        return Ok((0, 1));
-    }
-    if sym.is_dir() {
-        let Ok(canon) = fs::canonicalize(p) else {
-            return Ok((0, 0));
-        };
-        if !visited.insert(canon.clone()) {
-            return Ok((0, 0));
-        }
-        let mut bytes = 0u64;
-        let mut files = 0u64;
-        if let Ok(rd) = fs::read_dir(p) {
-            for item in rd.flatten() {
-                let (b, f) = measure_tree(&item.path(), cancel, visited)?;
-                bytes = bytes.saturating_add(b);
-                files = files.saturating_add(f);
-            }
-        }
-        visited.remove(&canon);
-        Ok((bytes, files))
-    } else {
-        Ok((sym.len(), 1))
     }
 }
 
@@ -717,13 +595,13 @@ where
     Ok(copied)
 }
 
-fn copy_recursive_inner(
+pub(crate) fn copy_recursive_inner(
     src: &Path,
     dst: &Path,
     visited: &mut HashSet<PathBuf>,
     copied: &mut HashSet<Stamp>,
     cancel: &AtomicBool,
-    mut tracker: Option<&mut TransferTracker<'_>>,
+    mut job: Option<&mut Job<'_>>,
 ) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err(UserError::TransferCancelled.into());
@@ -737,9 +615,8 @@ fn copy_recursive_inner(
             std::os::unix::fs::symlink(&target, dst).map_err(failed)?;
             copy_link_times(&sym, dst);
             copied.insert(stamp(&sym));
-            if let Some(t) = tracker.as_deref_mut() {
-                t.files_done = t.files_done.saturating_add(1);
-                t.emit(false, false, false);
+            if let Some(job) = job {
+                job.tracker.file_done();
             }
             return Ok(());
         }
@@ -760,21 +637,37 @@ fn copy_recursive_inner(
             return Err(UserError::IntoItself.into());
         }
         let mode = plain_mode(&sym);
+        // Antes de criar a cópia: de uma pasta que não se lê, não sobra uma vazia.
+        let items = fs::read_dir(src).map_err(failed)?;
         // Nunca mais aberta que a origem; o dono precisa escrever até o fim da cópia.
         fs::DirBuilder::new()
             .mode(mode | 0o700)
             .create(dst)
             .map_err(failed)?;
-        for item in fs::read_dir(src).map_err(failed)? {
+        for item in items {
             let item = item.map_err(failed)?;
-            copy_recursive_inner(
-                &item.path(),
-                &dst.join(item.file_name()),
-                visited,
-                copied,
-                cancel,
-                tracker.as_deref_mut(),
-            )?;
+            let (from, to) = (item.path(), dst.join(item.file_name()));
+            loop {
+                let before = job.as_deref().map_or(0, |job| job.tracker.bytes_done);
+                let result =
+                    copy_recursive_inner(&from, &to, visited, copied, cancel, job.as_deref_mut());
+                let Err(error) = result else { break };
+                let Some(job) = job.as_deref_mut() else {
+                    return Err(error);
+                };
+                let next = job.failed(&from, error)?;
+                // Nem o que se ignorou nem o que vai de novo pode deixar um pedaço para trás.
+                if !is_gone(&to) {
+                    remove(&to, ReadOnly::Unlock);
+                }
+                if let Ok(real) = fs::canonicalize(&from) {
+                    visited.remove(&real);
+                }
+                job.tracker.bytes_done = before;
+                if next == Next::Skip {
+                    break;
+                }
+            }
         }
         visited.remove(&s);
         // Só agora: criar os itens dentro dela mudaria a data.
@@ -796,25 +689,19 @@ fn copy_recursive_inner(
         if !sym.is_file() {
             return Err(about(src, UserError::SpecialFile.into()));
         }
-        if let Some(t) = tracker.as_deref_mut() {
-            t.current_file = src
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            t.emit(false, false, false);
+        if let Some(job) = job.as_deref_mut() {
+            job.tracker.file_started(src);
         }
         copy_file_chunked(src, dst, cancel, |chunk| {
-            if let Some(t) = tracker.as_deref_mut() {
-                t.bytes_done = t.bytes_done.saturating_add(chunk);
-                t.emit(false, false, false);
+            if let Some(job) = job.as_deref_mut() {
+                job.tracker.advance(chunk);
             }
         })
         .map_err(|error| about(src, error))?;
         // A marca é de antes da cópia: se mudou durante ela, a origem fica.
         copied.insert(stamp(&sym));
-        if let Some(t) = tracker {
-            t.files_done = t.files_done.saturating_add(1);
-            t.emit(false, false, false);
+        if let Some(job) = job {
+            job.tracker.file_done();
         }
     }
     Ok(())
@@ -862,93 +749,6 @@ pub async fn rename_entry(old_path: String, new_name: String) -> Result<FileEntr
         }
         fs::rename(old, &target).map_err(io_error)?;
         entry_from_path(&target)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-pub(crate) fn copy_entries_sync(
-    sources: Vec<String>,
-    dest_dir: String,
-    copy_label: &str,
-    app: Option<&tauri::AppHandle>,
-) -> Result<Vec<FileEntry>, String> {
-    let dest = Path::new(&dest_dir);
-    if !dest.is_dir() {
-        return Err(UserError::InvalidDestination.into());
-    }
-    let mut validated = Vec::with_capacity(sources.len());
-    for s in sources {
-        let sp = PathBuf::from(&s);
-        fs::symlink_metadata(&sp).map_err(|e| about(&sp, io_error(e)))?;
-        let name = sp
-            .file_name()
-            .ok_or(UserError::InvalidPath)?
-            .to_string_lossy()
-            .to_string();
-        validated.push((sp, name));
-    }
-
-    let id = format!("tr-{}", NEXT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed));
-    let cancel = Arc::new(AtomicBool::new(false));
-    if app.is_some()
-        && let Ok(mut guard) = transfer_registry().lock()
-    {
-        guard.insert(id.clone(), Arc::clone(&cancel));
-    }
-
-    let mut total_bytes = 0u64;
-    let mut total_files = 0u64;
-    let mut m_visited = HashSet::new();
-    for (sp, _) in &validated {
-        if let Ok((b, f)) = measure_tree(sp, &cancel, &mut m_visited) {
-            total_bytes = total_bytes.saturating_add(b);
-            total_files = total_files.saturating_add(f);
-        }
-    }
-
-    let mut tracker = TransferTracker::new(app, id.clone(), "copy", total_bytes, total_files);
-    tracker.emit(true, false, false);
-
-    let mut out = Vec::with_capacity(validated.len());
-    let mut res: Result<(), String> = Ok(());
-    for (sp, name) in validated {
-        let target = unique_dest_path(dest, &name, copy_label);
-        if let Err(e) = copy_item(&sp, &target, &cancel, Some(&mut tracker)) {
-            res = Err(e);
-            break;
-        }
-        match entry_from_path(&target) {
-            Ok(ent) => out.push(ent),
-            Err(e) => {
-                res = Err(e);
-                break;
-            }
-        }
-    }
-
-    let was_cancelled = cancel.load(Ordering::Relaxed);
-    tracker.emit(true, true, was_cancelled);
-    if app.is_some()
-        && let Ok(mut guard) = transfer_registry().lock()
-    {
-        guard.remove(&id);
-    }
-
-    res?;
-    Ok(out)
-}
-
-#[tauri::command]
-pub async fn copy_entries(
-    app: tauri::AppHandle,
-    sources: Vec<String>,
-    dest_dir: String,
-    copy_label: String,
-) -> Result<Vec<FileEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dest = local_path(dest_dir).to_string_lossy().to_string();
-        copy_entries_sync(local_paths(&sources), dest, &copy_label, Some(&app))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1167,43 +967,45 @@ fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Copia um item e só lhe dá o nome final quando está completo: se o programa for
 /// encerrado no meio, o que sobra não passa por uma cópia inteira.
-fn copy_item(
+pub(crate) fn copy_item(
     src: &Path,
     dst: &Path,
     cancel: &AtomicBool,
-    tracker: Option<&mut TransferTracker<'_>>,
+    job: Option<&mut Job<'_>>,
 ) -> Result<HashSet<Stamp>, String> {
     let partial = partial_path(dst);
     let mut copied = HashSet::new();
-    copy_recursive_inner(
-        src,
-        &partial,
-        &mut HashSet::new(),
-        &mut copied,
-        cancel,
-        tracker,
-    )
-    .and_then(|()| rename_to_free(&partial, dst).map_err(io_error))
-    .inspect_err(|_| {
-        remove(&partial, ReadOnly::Unlock);
-    })?;
+    copy_recursive_inner(src, &partial, &mut HashSet::new(), &mut copied, cancel, job)
+        .and_then(|()| rename_to_free(&partial, dst).map_err(io_error))
+        .inspect_err(|_| {
+            remove(&partial, ReadOnly::Unlock);
+        })?;
     Ok(copied)
 }
 
 /// Apaga a origem depois de copiá-la para outro disco.
-fn remove_moved(src: &Path, copied: &HashSet<Stamp>) -> Result<(), String> {
-    if remove_copied(src, copied).issues.is_empty() {
+/// O que a pessoa mandou ignorar está em `kept`, e continua lá.
+pub(crate) fn remove_moved(
+    src: &Path,
+    copied: &HashSet<Stamp>,
+    kept: &HashSet<PathBuf>,
+) -> Result<(), String> {
+    let issues = remove_copied(src, copied, kept).issues;
+    if issues
+        .iter()
+        .all(|issue| is_kept(Path::new(&issue.path), kept))
+    {
         Ok(())
     } else {
         Err(about(src, UserError::SourceKept.into()))
     }
 }
 
-fn move_path_with_progress(
+pub(crate) fn move_path_with_progress(
     src: &Path,
     dst: &Path,
     cancel: &AtomicBool,
-    tracker: Option<&mut TransferTracker<'_>>,
+    mut job: Option<&mut Job<'_>>,
 ) -> Result<(), String> {
     match fs::rename(src, dst) {
         Ok(()) => return Ok(()),
@@ -1212,100 +1014,16 @@ fn move_path_with_progress(
         Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(about(src, io_error(e))),
         Err(_) => {}
     }
-    let copied = copy_item(src, dst, cancel, tracker)?;
-    remove_moved(src, &copied)
+    let copied = copy_item(src, dst, cancel, job.as_deref_mut())?;
+    match job {
+        Some(job) => remove_moved(src, &copied, &job.skipped),
+        None => remove_moved(src, &copied, &HashSet::new()),
+    }
 }
 
 fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     move_path_with_progress(src, dst, &cancel, None)
-}
-
-pub(crate) fn move_entries_sync(
-    sources: Vec<String>,
-    dest_dir: String,
-    copy_label: &str,
-    app: Option<&tauri::AppHandle>,
-) -> Result<Vec<FileEntry>, String> {
-    let dest = Path::new(&dest_dir);
-    if !dest.is_dir() {
-        return Err(UserError::InvalidDestination.into());
-    }
-    let dest_canon = fs::canonicalize(dest).map_err(|e| e.to_string())?;
-    let mut validated = Vec::with_capacity(sources.len());
-    for s in sources {
-        let sp = PathBuf::from(&s);
-        if sp
-            .parent()
-            .and_then(|x| fs::canonicalize(x).ok())
-            .as_deref()
-            == Some(dest_canon.as_path())
-        {
-            continue;
-        }
-        let sym = fs::symlink_metadata(&sp).map_err(|e| about(&sp, io_error(e)))?;
-        if sym.is_dir() && !sym.file_type().is_symlink() {
-            let src_canon = fs::canonicalize(&sp).map_err(|e| e.to_string())?;
-            if dest_canon.starts_with(&src_canon) {
-                return Err(UserError::IntoItself.into());
-            }
-        }
-        let name = sp
-            .file_name()
-            .ok_or(UserError::InvalidPath)?
-            .to_string_lossy()
-            .to_string();
-        validated.push((sp, name));
-    }
-
-    let id = format!("tr-{}", NEXT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed));
-    let cancel = Arc::new(AtomicBool::new(false));
-    if app.is_some()
-        && let Ok(mut guard) = transfer_registry().lock()
-    {
-        guard.insert(id.clone(), Arc::clone(&cancel));
-    }
-
-    let mut total_bytes = 0u64;
-    let mut total_files = 0u64;
-    let mut m_visited = HashSet::new();
-    for (sp, _) in &validated {
-        if let Ok((b, f)) = measure_tree(sp, &cancel, &mut m_visited) {
-            total_bytes = total_bytes.saturating_add(b);
-            total_files = total_files.saturating_add(f);
-        }
-    }
-
-    let mut tracker = TransferTracker::new(app, id.clone(), "move", total_bytes, total_files);
-    tracker.emit(true, false, false);
-
-    let mut out = Vec::new();
-    let mut res: Result<(), String> = Ok(());
-    for (sp, name) in validated {
-        let target = unique_dest_path(dest, &name, copy_label);
-        if let Err(e) = move_path_with_progress(&sp, &target, &cancel, Some(&mut tracker)) {
-            res = Err(e);
-            break;
-        }
-        match entry_from_path(&target) {
-            Ok(ent) => out.push(ent),
-            Err(e) => {
-                res = Err(e);
-                break;
-            }
-        }
-    }
-
-    let was_cancelled = cancel.load(Ordering::Relaxed);
-    tracker.emit(true, true, was_cancelled);
-    if app.is_some()
-        && let Ok(mut guard) = transfer_registry().lock()
-    {
-        guard.remove(&id);
-    }
-
-    res?;
-    Ok(out)
 }
 
 fn same_filesystem_sync(source: &Path, dest: &Path) -> Result<bool, String> {
@@ -1329,21 +1047,6 @@ fn same_filesystem_sync(source: &Path, dest: &Path) -> Result<bool, String> {
 pub async fn same_filesystem(source: String, dest: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         same_filesystem_sync(&local_path(source), &local_path(dest))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn move_entries(
-    app: tauri::AppHandle,
-    sources: Vec<String>,
-    dest_dir: String,
-    copy_label: String,
-) -> Result<Vec<FileEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dest = local_path(dest_dir).to_string_lossy().to_string();
-        move_entries_sync(local_paths(&sources), dest, &copy_label, Some(&app))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1951,6 +1654,7 @@ pub fn parse_odt_xml(xml: &str, max_blocks: usize) -> (Vec<DocBlock>, bool) {
 mod tests {
     use super::*;
     use crate::test_dir::{TestDir, chmod, mode_of, write};
+    use crate::transfer::{Ask, Kind, run};
     use std::os::unix::ffi::OsStringExt;
 
     fn tmpdir(tag: &str) -> PathBuf {
@@ -1958,6 +1662,24 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn copy_entries_sync(
+        sources: Vec<String>,
+        dest_dir: String,
+        copy_label: &str,
+        ask: Option<Ask<'_>>,
+    ) -> Result<Vec<FileEntry>, String> {
+        run(Kind::Copy, sources, dest_dir, copy_label, None, ask).map(|done| done.entries)
+    }
+
+    fn move_entries_sync(
+        sources: Vec<String>,
+        dest_dir: String,
+        copy_label: &str,
+        ask: Option<Ask<'_>>,
+    ) -> Result<Vec<FileEntry>, String> {
+        run(Kind::Move, sources, dest_dir, copy_label, None, ask).map(|done| done.entries)
     }
 
     #[test]
@@ -2005,7 +1727,7 @@ mod tests {
         write(d.join("src/late"), 3);
         write(d.join("src/changed"), 9);
         assert_eq!(
-            remove_moved(&src, &copied),
+            remove_moved(&src, &copied, &HashSet::new()),
             Err("error:sourceKept:src".into())
         );
         assert!(!src.join("copied").exists());

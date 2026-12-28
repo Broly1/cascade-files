@@ -13,6 +13,8 @@ interface Props {
   busy?: boolean;
   /** Com um pedido em andamento, Esc desiste dele. */
   onAbort?: () => void;
+  /** Só fecha por um botão ou por Esc: há o que decidir, e um clique fora não decide. */
+  keepOpen?: boolean;
   onClose: () => void;
   children: ReactNode;
 }
@@ -45,6 +47,7 @@ export function ModalDialog({
   initialFocus,
   returnFocus,
   busy = false,
+  keepOpen = false,
   onAbort,
   onClose,
   children,
@@ -77,7 +80,7 @@ export function ModalDialog({
       aria-busy={busy}
       onClose={onClose}
       onCancel={(e) => {
-        if (!busy) return;
+        if (!busy && !keepOpen) return;
         e.preventDefault();
         onAbort?.();
       }}
@@ -91,7 +94,7 @@ export function ModalDialog({
       onMouseDown={(e) => {
         const self = e.currentTarget;
         // O segundo clique de um duplo clique não fecha o que o primeiro abriu.
-        if (busy || e.detail > 1 || e.target !== self || !isOutside(e, self.getBoundingClientRect())) return;
+        if (busy || keepOpen || e.detail > 1 || e.target !== self || !isOutside(e, self.getBoundingClientRect())) return;
         // Sem isto, o clique tiraria o foco de quem acabou de recebê-lo de volta.
         e.preventDefault();
         onClose();

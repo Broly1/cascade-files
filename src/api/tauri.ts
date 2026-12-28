@@ -18,6 +18,8 @@ import type {
   SystemClipboardData,
   SystemPreferences,
   TagsStore,
+  TransferAnswer,
+  Transferred,
   UpdateInfo,
   WindowControlsTheme,
 } from "../types/files";
@@ -41,13 +43,15 @@ export const api = {
   renameEntry: (oldPath: string, newName: string) =>
     invoke<FileEntry>("rename_entry", { oldPath, newName }),
   copyEntries: (sources: string[], destDir: string, copyLabel: string) =>
-    invoke<FileEntry[]>("copy_entries", { sources, destDir, copyLabel }),
+    invoke<Transferred>("copy_entries", { sources, destDir, copyLabel }),
   cancelConversion: () => invoke<void>("cancel_conversion"),
   cancelTransfer: (id: string) => invoke<void>("cancel_transfer", { id }),
+  answerTransfer: (id: string, number: number, answer: TransferAnswer) =>
+    invoke<void>("answer_transfer", { id, number, answer }),
   sameFilesystem: (source: string, dest: string) =>
     invoke<boolean>("same_filesystem", { source, dest }),
   moveEntries: (sources: string[], destDir: string, copyLabel: string) =>
-    invoke<FileEntry[]>("move_entries", { sources, destDir, copyLabel }),
+    invoke<Transferred>("move_entries", { sources, destDir, copyLabel }),
   moveToTrash: (paths: string[]) => invoke<string[]>("move_to_trash", { paths }),
   restoreFromTrash: (paths: string[], copyLabel: string) =>
     invoke<string[]>("restore_from_trash", { paths, copyLabel }),

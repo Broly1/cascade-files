@@ -6,9 +6,10 @@ import { CleanerConfirmDialog } from "../src/components/CleanerConfirmDialog.tsx
 import { CleanerResultPanel } from "../src/components/CleanerResultPanel.tsx";
 import { Dialogs } from "../src/components/Dialogs.tsx";
 import { Sidebar } from "../src/components/Sidebar.tsx";
+import { TransferQuestionDialog } from "../src/components/TransferQuestionDialog.tsx";
 import { I18nProvider } from "../src/i18n/index.tsx";
 import { TRANSLATIONS } from "../src/i18n/translations.ts";
-import type { CleanerCategory, CleanerResult, DialogState } from "../src/types/files.ts";
+import type { CleanerCategory, CleanerResult, DialogState, TransferQuestion } from "../src/types/files.ts";
 import { confirmable } from "../src/utils/cleanerSelection.ts";
 import { caches, category, issue, part, result, trash } from "./fixtures.ts";
 
@@ -22,6 +23,20 @@ const textOf = (content: ReactNode) =>
     .replace(/\s+/g, " ");
 
 const nothing = () => {};
+
+const asking = (question: TransferQuestion["question"]) =>
+  textOf(
+    <TransferQuestionDialog asked={{ id: "tr-1", number: 1, kind: "copy", question }} onAnswer={nothing} />,
+  );
+
+test("uma falha só oferece seguir se houver outros itens", () => {
+  const failed = { about: "failed", error: "error:noPermission:a.txt", canRetry: true } as const;
+  const many = asking({ ...failed, multiple: true });
+  assert.match(many, /a\.txt: Você não tem permissão/);
+  assert.match(many, /Cancelar.*Ignorar.*Tentar de novo/);
+  assert.doesNotMatch(asking({ ...failed, multiple: false }), /Ignorar/);
+  assert.doesNotMatch(asking({ ...failed, canRetry: false, multiple: true }), /Tentar/);
+});
 
 /** A confirmação de tudo o que está em `items`, dado o que a pessoa tinha marcado. */
 const confirmation = (items: CleanerCategory[], selected: string[], before = items) => {

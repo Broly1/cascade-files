@@ -19,6 +19,7 @@ mod system;
 mod test_dir;
 #[cfg(target_os = "linux")]
 mod tiling;
+mod transfer;
 mod user_error;
 
 #[cfg(target_os = "linux")]
@@ -535,10 +536,11 @@ pub fn run() {
             fs_ops::create_directory,
             fs_ops::create_file,
             fs_ops::rename_entry,
-            fs_ops::copy_entries,
-            fs_ops::cancel_transfer,
+            transfer::copy_entries,
+            transfer::answer_transfer,
+            transfer::cancel_transfer,
             fs_ops::same_filesystem,
-            fs_ops::move_entries,
+            transfer::move_entries,
             fs_ops::move_to_trash,
             fs_ops::restore_from_trash,
             fs_ops::delete_permanently,
