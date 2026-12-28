@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Folders
+
+- Shortcuts such as `Ctrl+C` and `Ctrl+V` work with Cyrillic, Greek and other non-Latin keyboard layouts.
+
 ## 0.5.0 - 2026-12-28
 
 ### Cleaner

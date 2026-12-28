@@ -1,5 +1,6 @@
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { modalJustClosed } from "../components/ModalDialog";
+import { shortcutKey } from "../utils/shortcutKey";
 import { ZOOM_DEFAULT, clampZoom } from "../utils/zoom";
 import type {
   ColumnData,
@@ -107,6 +108,7 @@ function handleShortcut(ev: KeyboardEvent, context: ShortcutContext) {
       target.tagName === "SELECT" ||
       target.isContentEditable;
     const ctrl = ev.ctrlKey || ev.metaKey;
+    const letter = shortcutKey(ev);
 
     // Uma janela modal aberta trata o próprio teclado.
     if (document.querySelector("dialog[open]")) return;
@@ -116,17 +118,17 @@ function handleShortcut(ev: KeyboardEvent, context: ShortcutContext) {
       else if (menu) setMenu(null);
       return;
     }
-    if (ctrl && ev.key.toLowerCase() === "l") {
+    if (ctrl && letter === "l") {
       ev.preventDefault();
       setPathEditTrigger((n) => n + 1);
       return;
     }
-    if (ctrl && ev.shiftKey && ev.key.toLowerCase() === "c") {
+    if (ctrl && ev.shiftKey && letter === "c") {
       ev.preventDefault();
       void copyPathToClipboard(selectedEntry?.path ?? activePath);
       return;
     }
-    if (ctrl && ev.key.toLowerCase() === "f") {
+    if (ctrl && letter === "f") {
       ev.preventDefault();
       searchRef.current?.focus();
       return;
@@ -142,17 +144,17 @@ function handleShortcut(ev: KeyboardEvent, context: ShortcutContext) {
     // As setas levam a pessoa de volta aos arquivos: o próximo Enter é para eles.
     if (ev.key.startsWith("Arrow") && !ev.altKey) control?.blur();
 
-    if (ev.key === "F5" || (ctrl && ev.key.toLowerCase() === "r")) {
+    if (ev.key === "F5" || (ctrl && letter === "r")) {
       ev.preventDefault();
       refreshView();
       return;
     }
-    if (ctrl && ev.key.toLowerCase() === "t") {
+    if (ctrl && letter === "t") {
       ev.preventDefault();
       newTab();
       return;
     }
-    if (ctrl && ev.key.toLowerCase() === "w") {
+    if (ctrl && letter === "w") {
       ev.preventDefault();
       closeTab(activeTabId);
       return;
@@ -162,7 +164,7 @@ function handleShortcut(ev: KeyboardEvent, context: ShortcutContext) {
       cycleTab(ev.shiftKey ? -1 : 1);
       return;
     }
-    if (ctrl && ev.key.toLowerCase() === "a") {
+    if (ctrl && letter === "a") {
       ev.preventDefault();
       if (!activeCol || !activeVisibleList.length) return;
       const allPaths = activeVisibleList.map((e) => e.path);
@@ -205,21 +207,21 @@ function handleShortcut(ev: KeyboardEvent, context: ShortcutContext) {
               ? "columns"
               : "gallery",
       );
-    } else if (ctrl && ev.key.toLowerCase() === "h") {
+    } else if (ctrl && letter === "h") {
       ev.preventDefault();
       setShowHidden((v) => !v);
-    } else if (ctrl && ev.shiftKey && ev.key.toLowerCase() === "n") {
+    } else if (ctrl && ev.shiftKey && letter === "n") {
       ev.preventDefault();
       if (canWrite && activeCol) setDialog({ type: "newFolder", parent: activeCol.path });
-    } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "c") {
+    } else if (ctrl && !ev.shiftKey && !ev.altKey && letter === "c") {
       if (window.getSelection()?.toString()) return;
       ev.preventDefault();
       copyEntriesToClipboard("copy");
-    } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "x") {
+    } else if (ctrl && !ev.shiftKey && !ev.altKey && letter === "x") {
       if (window.getSelection()?.toString()) return;
       ev.preventDefault();
       copyEntriesToClipboard("cut");
-    } else if (ctrl && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "v") {
+    } else if (ctrl && !ev.shiftKey && !ev.altKey && letter === "v") {
       ev.preventDefault();
       if (!ev.repeat) void paste();
     } else if (ev.altKey && ev.key === "ArrowLeft") {
