@@ -1336,6 +1336,15 @@ img.gallery-media {
   margin-top: 10px; font-size: 12.5px; cursor: pointer;
 }
 .modal-dlg .transfer-actions { flex-wrap: wrap; }
+.modal-dlg:has(.transfer-sides) { width: 460px; }
+.modal-dlg:has(.transfer-sides) h3 { overflow-wrap: anywhere; }
+.transfer-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.transfer-side {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; font-size: 12px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.transfer-side span { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.transfer-side em { font-style: normal; font-weight: 600; color: var(--text); }
 
 /* file transfer progress */
 .transfer-stack {

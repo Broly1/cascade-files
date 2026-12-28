@@ -43,6 +43,50 @@ pub(crate) enum Question {
     },
     /// O que será copiado parece não caber no disco.
     NoSpace { needed: u64, available: u64 },
+    /// Já há um item com este nome no destino.
+    Conflict {
+        name: String,
+        source: Side,
+        existing: Side,
+        can_replace: bool,
+        can_merge: bool,
+        multiple: bool,
+    },
+}
+
+/// Um dos dois itens que disputam o mesmo nome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Side {
+    is_dir: bool,
+    size: u64,
+    modified: Option<i64>,
+}
+
+impl Side {
+    fn of(meta: &fs::Metadata) -> Self {
+        Self {
+            is_dir: meta.is_dir(),
+            size: meta.len(),
+            modified: Some(meta.mtime()),
+        }
+    }
+}
+
+/// Que itens disputam o nome. Uma resposta para todos vale só para casos do mesmo tipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Clash {
+    Files,
+    Folders,
+    Mixed,
+}
+
+enum Settled {
+    /// Este caminho está livre.
+    Free(PathBuf),
+    Replace,
+    Merge,
+    Skip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -52,6 +96,9 @@ pub(crate) enum Choice {
     Proceed,
     Retry,
     Skip,
+    KeepBoth,
+    Replace,
+    Merge,
 }
 
 /// O que fazer com um item que falhou, quando a transferência continua.
@@ -265,6 +312,17 @@ impl<'a> Tracker<'a> {
     }
 }
 
+/// O caminho sem links nas pastas até o item, que pode ele mesmo ser um link.
+fn real_place(path: &Path) -> PathBuf {
+    let real = path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok());
+    match (real, path.file_name()) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// O que há num item, com tudo o que estiver dentro dele.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Size {
@@ -340,6 +398,11 @@ pub(crate) struct Job<'a> {
     skip_failures: bool,
     /// Os itens da origem que ficaram de fora, por escolha da pessoa.
     pub(crate) skipped: HashSet<PathBuf>,
+    /// Onde estão de verdade os itens pedidos.
+    sources: HashSet<PathBuf>,
+    /// As respostas que valem para todos, por `Clash`.
+    decided: [Option<Choice>; 3],
+    copy_label: &'a str,
 }
 
 impl Job<'_> {
@@ -407,8 +470,18 @@ impl Job<'_> {
         }
     }
 
-    /// Confere um item pedido. `None` se não há o que fazer com ele.
-    fn check(&self, src: &Path, dest: &Path) -> Result<Option<String>, String> {
+    /// Um item mudou de lugar sem ser copiado.
+    pub(crate) fn renamed(&mut self, dst: &Path) {
+        if let Ok(meta) = fs::symlink_metadata(dst)
+            && meta.is_file()
+        {
+            self.tracker.advance(meta.len());
+        }
+        self.tracker.file_done();
+    }
+
+    /// Confere um item pedido: há o que fazer com ele?
+    fn check(&self, src: &Path, dest: &Path) -> Result<bool, String> {
         let meta = fs::symlink_metadata(src).map_err(|e| about(src, io_error(e)))?;
         if src.file_name().is_none() {
             return Err(UserError::InvalidPath.into());
@@ -418,39 +491,167 @@ impl Job<'_> {
                 .parent()
                 .and_then(|parent| fs::canonicalize(parent).ok());
             if parent.as_deref() == Some(dest) {
-                return Ok(None);
+                return Ok(false);
             }
             let inside = || fs::canonicalize(src).is_ok_and(|src| dest.starts_with(src));
             if meta.is_dir() && inside() {
                 return Err(UserError::IntoItself.into());
             }
         }
-        Ok(Some(name_of(src)))
+        Ok(true)
     }
 
-    fn transfer(&mut self, src: &Path, target: &Path) -> Result<FileEntry, String> {
+    /// O que fazer se já houver algo em `target`. Como no Dolphin, só um arquivo
+    /// substitui um arquivo, e uma pasta nunca é apagada: o conteúdo se junta ao dela.
+    fn settle(&mut self, src: &Path, target: &Path, nested: bool) -> Result<Settled, String> {
+        let Ok(there) = fs::symlink_metadata(target) else {
+            return Ok(Settled::Free(target.to_path_buf()));
+        };
+        let here = fs::symlink_metadata(src).map_err(|e| about(src, io_error(e)))?;
+        let parent = target.parent().ok_or(UserError::InvalidPath)?;
+        let label = self.copy_label;
+        let both = || Settled::Free(unique_dest_path(parent, &name_of(target), label));
+        // Copiar na mesma pasta é pedir uma segunda cópia.
+        if self.ask.is_none() || real_place(src) == real_place(target) {
+            return Ok(both());
+        }
+        let into_folder = there.is_dir() || fs::metadata(target).is_ok_and(|meta| meta.is_dir());
+        let clash = match here.is_dir() {
+            true if into_folder => Clash::Folders,
+            false if !there.is_dir() => Clash::Files,
+            _ => Clash::Mixed,
+        };
+        // Quem mandou juntar duas pastas já respondeu pelas que há dentro delas. Um link
+        // leva a outro lugar, e por ele se pergunta.
+        if nested && clash == Clash::Folders && there.is_dir() {
+            return Ok(Settled::Merge);
+        }
+        // Substituir algo que também será copiado perderia a origem.
+        let can_replace = clash == Clash::Files && !self.sources.contains(&real_place(target));
+        let can_merge = clash == Clash::Folders;
+        let allowed = |choice: &Choice| match choice {
+            Choice::Replace => can_replace,
+            Choice::Merge => can_merge,
+            Choice::Skip | Choice::KeepBoth => true,
+            _ => false,
+        };
+        let decided = self.decided[clash as usize].filter(allowed);
+        let choice = match decided {
+            Some(choice) => choice,
+            None => {
+                let question = Question::Conflict {
+                    name: name_of(target),
+                    source: Side::of(&here),
+                    existing: Side::of(&there),
+                    can_replace,
+                    can_merge,
+                    multiple: self.multiple || self.tracker.files_total > 1,
+                };
+                let answer = self.ask(question)?.filter(|answer| allowed(&answer.choice));
+                let Some(answer) = answer else {
+                    return Err(about(target, UserError::NameTaken.into()));
+                };
+                if answer.all {
+                    self.decided[clash as usize] = Some(answer.choice);
+                }
+                answer.choice
+            }
+        };
+        Ok(match choice {
+            Choice::Replace => Settled::Replace,
+            Choice::Merge => Settled::Merge,
+            Choice::KeepBoth => both(),
+            _ => Settled::Skip,
+        })
+    }
+
+    /// Leva um item até `target` e diz onde ele ficou; `None` se foi ignorado.
+    fn place(
+        &mut self,
+        src: &Path,
+        target: &Path,
+        nested: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        let (target, replace) = match self.settle(src, target, nested)? {
+            Settled::Free(free) => (free, false),
+            Settled::Replace => (target.to_path_buf(), true),
+            Settled::Merge => {
+                self.merge(src, target)?;
+                return Ok(Some(target.to_path_buf()));
+            }
+            Settled::Skip => {
+                self.skip(src);
+                return Ok(None);
+            }
+        };
         let cancel = self.cancel;
         match self.kind {
-            Kind::Copy => copy_item(src, target, cancel, Some(self)).map(|_| ())?,
-            Kind::Move => move_path_with_progress(src, target, cancel, Some(self))?,
+            Kind::Copy => copy_item(src, &target, replace, cancel, Some(self)).map(|_| ())?,
+            Kind::Move => move_path_with_progress(src, &target, replace, cancel, Some(self))?,
         }
-        entry_from_path(target)
+        Ok(Some(target))
     }
 
-    fn run(
+    /// Como `place`, mas uma falha só encerra tudo se a pessoa quiser.
+    fn deliver(
         &mut self,
-        sources: Vec<String>,
-        dest: &Path,
-        copy_label: &str,
-    ) -> Result<Vec<FileEntry>, String> {
+        src: &Path,
+        target: &Path,
+        nested: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        loop {
+            let before = self.tracker.bytes_done;
+            match self.place(src, target, nested) {
+                Ok(placed) => return Ok(placed),
+                Err(error) => {
+                    let next = self.failed(src, error)?;
+                    self.tracker.bytes_done = before;
+                    if next == Next::Skip {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Leva o que há em `src` para a pasta `target`, que já existe e mantém o que tem.
+    fn merge(&mut self, src: &Path, target: &Path) -> Result<(), String> {
+        let failed = |error| about(src, io_error(error));
+        let id = |path| fs::metadata(path).map(|meta| (meta.dev(), meta.ino()));
+        let into = fs::canonicalize(target).map_err(failed)?;
+        if into.starts_with(fs::canonicalize(src).map_err(failed)?)
+            || id(src).map_err(failed)? == id(target).map_err(failed)?
+        {
+            return Err(UserError::IntoItself.into());
+        }
+        let items: Vec<_> = fs::read_dir(src)
+            .and_then(Iterator::collect)
+            .map_err(failed)?;
+        for item in items {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(UserError::TransferCancelled.into());
+            }
+            self.deliver(&item.path(), &target.join(item.file_name()), true)?;
+        }
+        // Com algo ignorado dentro, a pasta de origem continua.
+        if self.kind == Kind::Move
+            && fs::remove_dir(src).is_err()
+            && !self.skipped.iter().any(|path| path.starts_with(src))
+        {
+            return Err(about(src, UserError::SourceKept.into()));
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, sources: Vec<String>, dest: &Path) -> Result<Vec<FileEntry>, String> {
         let real_dest = fs::canonicalize(dest).map_err(io_error)?;
         // Tudo é conferido antes de começar: um pedido errado não fica pela metade.
         let mut items = Vec::with_capacity(sources.len());
         for src in sources.into_iter().map(PathBuf::from) {
             loop {
                 match self.check(&src, &real_dest) {
-                    Ok(Some(name)) => items.push((src, name)),
-                    Ok(None) => {}
+                    Ok(true) => items.push(src),
+                    Ok(false) => {}
                     Err(error) => {
                         if self.failed(&src, error)? == Next::Retry {
                             continue;
@@ -460,9 +661,10 @@ impl Job<'_> {
                 break;
             }
         }
+        self.sources = items.iter().map(|src| real_place(src)).collect();
         let mut total = Size::default();
         let mut needed = 0u64;
-        for (src, _) in &items {
+        for src in &items {
             if let Ok(size) = measure_tree(src, self.cancel) {
                 total.add(size);
                 if size.disk > 0 && takes_space(self.kind, src, &real_dest) {
@@ -476,21 +678,10 @@ impl Job<'_> {
         self.tracker.emit(true, false, false);
 
         let mut entries = Vec::with_capacity(items.len());
-        for (src, name) in items {
-            loop {
-                let before = self.tracker.bytes_done;
-                let target = unique_dest_path(dest, &name, copy_label);
-                match self.transfer(&src, &target) {
-                    Ok(entry) => entries.push(entry),
-                    Err(error) => {
-                        let next = self.failed(&src, error)?;
-                        self.tracker.bytes_done = before;
-                        if next == Next::Retry {
-                            continue;
-                        }
-                    }
-                }
-                break;
+        for src in items {
+            let target = dest.join(src.file_name().unwrap_or_default());
+            if let Some(placed) = self.deliver(&src, &target, false)? {
+                entries.push(entry_from_path(&placed)?);
             }
         }
         Ok(entries)
@@ -504,7 +695,8 @@ pub struct Transferred {
     pub(crate) skipped: usize,
 }
 
-/// Copia ou move `sources` para `dest_dir`. Sem `ask`, a primeira falha encerra tudo.
+/// Copia ou move `sources` para `dest_dir`. Sem `ask`, a primeira falha encerra tudo, e
+/// um nome em uso fica com os dois itens.
 pub(crate) fn run(
     kind: Kind,
     sources: Vec<String>,
@@ -526,8 +718,11 @@ pub(crate) fn run(
         multiple: sources.len() > 1,
         skip_failures: false,
         skipped: HashSet::new(),
+        sources: HashSet::new(),
+        decided: [None; 3],
+        copy_label,
     };
-    let result = job.run(sources, dest, copy_label);
+    let result = job.run(sources, dest);
     let cancelled = job.cancel.load(Ordering::Relaxed);
     job.tracker.emit(true, true, cancelled);
     Ok(Transferred {
@@ -740,6 +935,189 @@ mod tests {
         assert!(src.join("half/a").exists());
     }
 
+    fn choose(choice: Choice) -> Answer {
+        Answer { choice, all: false }
+    }
+
+    /// Diz o que há num arquivo; cada um é criado com um conteúdo diferente.
+    fn read(path: PathBuf) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    /// `src/album` e `out/album`, com `same` e `sub/same` nos dois.
+    fn two_albums(name: &str) -> TestDir {
+        let d = TestDir::new(name);
+        for (place, only) in [("src", "new"), ("out", "old")] {
+            for file in ["same", "sub/same", only] {
+                let path = d.join(place).join("album").join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, place).unwrap();
+            }
+        }
+        d
+    }
+
+    fn names(dir: PathBuf) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|item| item.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn merging_keeps_what_was_there_and_asks_about_each_file() {
+        for kind in [Kind::Copy, Kind::Move] {
+            let d = two_albums("transfer-merge");
+            let answers = [Choice::Merge, Choice::Replace, Choice::Replace].map(choose);
+            let (result, asked) = answering(kind, &[d.join("src/album")], d.join("out"), &answers);
+            assert_eq!(result.unwrap().skipped, 0);
+            // A pasta de dentro não é perguntada outra vez.
+            let merges = |q: &Question| {
+                matches!(
+                    q,
+                    Question::Conflict {
+                        can_merge: true,
+                        ..
+                    }
+                )
+            };
+            assert_eq!(asked.iter().filter(|q| merges(q)).count(), 1);
+            assert_eq!(names(d.join("out/album")), ["new", "old", "same", "sub"]);
+            assert_eq!(read(d.join("out/album/same")), "src");
+            assert_eq!(read(d.join("out/album/sub/same")), "src");
+            assert_eq!(read(d.join("out/album/old")), "out");
+            assert_eq!(d.join("src/album").exists(), kind == Kind::Copy);
+        }
+    }
+
+    #[test]
+    fn a_skipped_conflict_changes_neither_side() {
+        for kind in [Kind::Copy, Kind::Move] {
+            let d = two_albums("transfer-skip-conflict");
+            let all = Answer { all: true, ..SKIP };
+            let answers = [choose(Choice::Merge), all];
+            let (result, asked) = answering(kind, &[d.join("src/album")], d.join("out"), &answers);
+            assert_eq!((result.unwrap().skipped, asked.len()), (2, 2));
+            assert_eq!(read(d.join("out/album/same")), "out");
+            assert_eq!(read(d.join("src/album/same")), "src");
+            assert_eq!(read(d.join("src/album/sub/same")), "src");
+            assert!(d.join("out/album/new").exists());
+            assert_eq!(d.join("src/album/new").exists(), kind == Kind::Copy);
+        }
+    }
+
+    #[test]
+    fn keeping_both_gives_the_new_one_another_name() {
+        let d = two_albums("transfer-both");
+        let sources = [d.join("src/album"), d.join("src/album/same")];
+        fs::write(d.join("out/same"), "out").unwrap();
+        let answers = [choose(Choice::KeepBoth); 2];
+        let (result, _) = answering(Kind::Copy, &sources, d.join("out"), &answers);
+        assert_eq!(result.unwrap().entries.len(), 2);
+        assert_eq!(
+            names(d.join("out")),
+            ["album", "album (cópia)", "same", "same (cópia)"]
+        );
+        assert_eq!(read(d.join("out/same")), "out");
+    }
+
+    #[test]
+    fn a_folder_and_a_file_never_replace_each_other() {
+        let d = TestDir::new("transfer-mixed");
+        write(d.join("src/folder/a"), 3);
+        write(d.join("src/file"), 3);
+        write(d.join("out/folder"), 5);
+        write(d.join("out/file/b"), 5);
+        // Nem se a resposta pedir.
+        for choice in [Choice::Replace, Choice::Merge] {
+            let answers = [choose(choice), SKIP, choose(choice), SKIP];
+            let sources = [d.join("src/folder"), d.join("src/file")];
+            let (result, asked) = answering(Kind::Move, &sources, d.join("out"), &answers);
+            assert_eq!(result.unwrap().skipped, 2);
+            assert!(asked.iter().step_by(2).all(|q| matches!(
+                q,
+                Question::Conflict {
+                    can_replace: false,
+                    can_merge: false,
+                    ..
+                }
+            )));
+        }
+        assert!(d.join("out/folder").is_file() && d.join("out/file/b").exists());
+        assert!(d.join("src/folder/a").exists() && d.join("src/file").exists());
+    }
+
+    #[test]
+    fn what_is_also_being_copied_is_not_replaced() {
+        let d = TestDir::new("transfer-both-sources");
+        write(d.join("a/x"), 3);
+        write(d.join("out/x"), 5);
+        let sources = [d.join("a/x"), d.join("out/x")];
+        let answers = [choose(Choice::KeepBoth)];
+        let (result, asked) = answering(Kind::Copy, &sources, d.join("out"), &answers);
+        // O segundo já está na pasta: ganha uma cópia, sem pergunta.
+        assert_eq!((result.unwrap().entries.len(), asked.len()), (2, 1));
+        assert!(matches!(
+            asked[0],
+            Question::Conflict {
+                can_replace: false,
+                ..
+            }
+        ));
+        assert_eq!(fs::metadata(d.join("out/x")).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_replacement_that_fails_keeps_the_old_file() {
+        let d = TestDir::new("transfer-replace-fails");
+        write(d.join("src/x"), 3);
+        write(d.join("out/x"), 5);
+        chmod(&d.join("src/x"), 0);
+        let answers = [choose(Choice::Replace), choose(Choice::Cancel)];
+        let (result, _) = answering(Kind::Copy, &[d.join("src/x")], d.join("out"), &answers);
+        assert_eq!(result.unwrap_err(), "error:transferCancelled");
+        assert_eq!(names(d.join("out")), ["x"]);
+        assert_eq!(fs::metadata(d.join("out/x")).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn replacing_a_link_leaves_what_it_points_to() {
+        let d = TestDir::new("transfer-links");
+        write(d.join("src/x"), 3);
+        write(d.join("real"), 5);
+        fs::create_dir(d.join("out")).unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("out/x")).unwrap();
+        let answers = [choose(Choice::Replace)];
+        let (result, _) = answering(Kind::Copy, &[d.join("src/x")], d.join("out"), &answers);
+        result.unwrap();
+        assert_eq!(fs::metadata(d.join("real")).unwrap().len(), 5);
+        assert!(!fs::symlink_metadata(d.join("out/x")).unwrap().is_symlink());
+
+        // Dois nomes do mesmo arquivo: mover um sobre o outro deixa um só.
+        fs::hard_link(d.join("src/x"), d.join("twin")).unwrap();
+        fs::remove_file(d.join("out/x")).unwrap();
+        fs::rename(d.join("twin"), d.join("out/x")).unwrap();
+        let (result, _) = answering(Kind::Move, &[d.join("src/x")], d.join("out"), &answers);
+        result.unwrap();
+        assert!(!d.join("src/x").exists() && d.join("out/x").exists());
+    }
+
+    #[test]
+    fn a_folder_is_not_merged_into_itself() {
+        let d = TestDir::new("transfer-merge-self");
+        write(d.join("x/a"), 3);
+        std::os::unix::fs::symlink(d.join("x"), d.join("link")).unwrap();
+        fs::create_dir(d.join("out")).unwrap();
+        std::os::unix::fs::symlink(d.join("x"), d.join("out/x")).unwrap();
+        let answers = [choose(Choice::Merge), choose(Choice::Cancel)];
+        let (_, asked) = answering(Kind::Move, &[d.join("x")], d.join("out"), &answers);
+        assert_eq!(asked.len(), 2);
+        assert!(matches!(&asked[1], Question::Failed { error, .. } if error == "error:intoItself"));
+        assert!(d.join("x/a").exists());
+    }
+
     #[test]
     fn what_may_not_fit_is_asked_before_starting() {
         let check = |needed, available, choice| {
@@ -757,6 +1135,9 @@ mod tests {
                 multiple: false,
                 skip_failures: false,
                 skipped: HashSet::new(),
+                sources: HashSet::new(),
+                decided: [None; 3],
+                copy_label: "cópia",
             };
             let result = job.check_space(needed, available);
             (result, asked)

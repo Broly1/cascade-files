@@ -1,8 +1,8 @@
 import { AlertTriangle } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
-import type { TransferAnswer, TransferChoice, TransferQuestion } from "../types/files";
-import { formatBytes } from "../utils/format";
+import type { TransferAnswer, TransferChoice, TransferQuestion, TransferSide } from "../types/files";
+import { formatBytes, formatDate } from "../utils/format";
 import { describeUserError } from "../utils/userError";
 import { ModalDialog } from "./ModalDialog";
 
@@ -10,6 +10,8 @@ interface Props {
   asked: TransferQuestion;
   onAnswer: (answer: TransferAnswer) => void;
 }
+
+type Conflict = Extract<TransferQuestion["question"], { about: "conflict" }>;
 
 interface Action {
   choice: TransferChoice;
@@ -33,6 +35,52 @@ export function TransferQuestionDialog({ asked, onAnswer }: Props) {
   const [all, setAll] = useState(false);
   const { question, kind } = asked;
 
+  const describeConflict = (conflict: Conflict): Content => {
+    const { source, existing, canReplace, canMerge, multiple } = conflict;
+    const newer = (a: TransferSide, b: TransferSide) =>
+      !a.isDir && !b.isDir && (a.modified ?? 0) > (b.modified ?? 0);
+    const side = (label: string, item: TransferSide, isNewer: boolean) => (
+      <div className="transfer-side">
+        <strong>{label}</strong>
+        <span>{item.isDir ? t("kindFolder") : formatBytes(item.size, lang)}</span>
+        <span>{formatDate(item.modified, lang, t("today"), t("yesterday"))}</span>
+        {isNewer && <em>{t("conflictNewer")}</em>}
+      </div>
+    );
+    const why = canMerge
+      ? t("conflictMerge")
+      : canReplace
+        ? t("conflictReplace")
+        : source.isDir !== existing.isDir && t("conflictMixed");
+    return {
+      title: t("conflictTitle", { name: conflict.name }),
+      body: (
+        <>
+          <div className="transfer-sides">
+            {side(t("conflictExisting"), existing, newer(existing, source))}
+            {side(
+              t(kind === "move" ? "conflictMoving" : "conflictCopying"),
+              source,
+              newer(source, existing),
+            )}
+          </div>
+          {why && <p className="dlg-desc">{why}</p>}
+        </>
+      ),
+      actions: [
+        ...(multiple ? [{ choice: "skip", label: t("transferSkip") } as const] : []),
+        { choice: "keepBoth", label: t("transferKeepBoth") },
+        ...(canMerge
+          ? [{ choice: "merge", label: t("transferMerge"), className: "primary" } as const]
+          : []),
+        ...(canReplace
+          ? [{ choice: "replace", label: t("transferReplace"), className: "danger" } as const]
+          : []),
+      ],
+      all: multiple ? t("transferSameForAll") : undefined,
+    };
+  };
+
   const describe = (): Content => {
     if (question.about === "noSpace") {
       const needed = formatBytes(question.needed, lang);
@@ -43,6 +91,7 @@ export function TransferQuestionDialog({ asked, onAnswer }: Props) {
         actions: [{ choice: "proceed", label: t("transferProceed") }],
       };
     }
+    if (question.about === "conflict") return describeConflict(question);
     const skip: Action[] = question.multiple ? [{ choice: "skip", label: t("transferSkip") }] : [];
     return {
       title: t(kind === "move" ? "moveFailedTitle" : "copyFailedTitle"),

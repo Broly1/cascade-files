@@ -965,18 +965,39 @@ fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Dá a `from` o nome `to`, no lugar do arquivo que esteja lá.
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    let id = |path| fs::symlink_metadata(path).map(|meta| (meta.dev(), meta.ino()));
+    let twins = matches!((id(from), id(to)), (Ok(from), Ok(to)) if from == to);
+    fs::rename(from, to)?;
+    // Entre dois nomes do mesmo arquivo, o sistema não faz nada e diz que deu certo.
+    if twins && !is_gone(from) {
+        fs::remove_file(from)?;
+    }
+    Ok(())
+}
+
 /// Copia um item e só lhe dá o nome final quando está completo: se o programa for
-/// encerrado no meio, o que sobra não passa por uma cópia inteira.
+/// encerrado no meio, o que sobra não passa por uma cópia inteira. Com `replace`, o
+/// arquivo que já está em `dst` só sai quando o novo pode ficar no lugar.
 pub(crate) fn copy_item(
     src: &Path,
     dst: &Path,
+    replace: bool,
     cancel: &AtomicBool,
     job: Option<&mut Job<'_>>,
 ) -> Result<HashSet<Stamp>, String> {
     let partial = partial_path(dst);
     let mut copied = HashSet::new();
     copy_recursive_inner(src, &partial, &mut HashSet::new(), &mut copied, cancel, job)
-        .and_then(|()| rename_to_free(&partial, dst).map_err(io_error))
+        .and_then(|()| {
+            let renamed = if replace {
+                fs::rename(&partial, dst)
+            } else {
+                rename_to_free(&partial, dst)
+            };
+            renamed.map_err(io_error)
+        })
         .inspect_err(|_| {
             remove(&partial, ReadOnly::Unlock);
         })?;
@@ -1004,17 +1025,28 @@ pub(crate) fn remove_moved(
 pub(crate) fn move_path_with_progress(
     src: &Path,
     dst: &Path,
+    replace: bool,
     cancel: &AtomicBool,
     mut job: Option<&mut Job<'_>>,
 ) -> Result<(), String> {
-    match fs::rename(src, dst) {
-        Ok(()) => return Ok(()),
+    let renamed = if replace {
+        rename_over(src, dst)
+    } else {
+        rename_to_free(src, dst)
+    };
+    match renamed {
+        Ok(()) => {
+            if let Some(job) = job {
+                job.renamed(dst);
+            }
+            return Ok(());
+        }
         // Só outro disco pede copiar e apagar. Qualquer outra recusa vale: copiar
         // mesmo assim poderia esvaziar uma origem que não se deixa mover.
         Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(about(src, io_error(e))),
         Err(_) => {}
     }
-    let copied = copy_item(src, dst, cancel, job.as_deref_mut())?;
+    let copied = copy_item(src, dst, replace, cancel, job.as_deref_mut())?;
     match job {
         Some(job) => remove_moved(src, &copied, &job.skipped),
         None => remove_moved(src, &copied, &HashSet::new()),
@@ -1023,7 +1055,7 @@ pub(crate) fn move_path_with_progress(
 
 fn move_path(src: &Path, dst: &Path) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
-    move_path_with_progress(src, dst, &cancel, None)
+    move_path_with_progress(src, dst, false, &cancel, None)
 }
 
 fn same_filesystem_sync(source: &Path, dest: &Path) -> Result<bool, String> {
@@ -1815,7 +1847,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let copy = |from: &str, cancelled: bool| {
             let cancel = AtomicBool::new(cancelled);
-            copy_item(&d.join(from), &d.join("dst"), &cancel, None).unwrap_err()
+            copy_item(&d.join(from), &d.join("dst"), false, &cancel, None).unwrap_err()
         };
         // Só o arquivo, sem repetir as pastas por onde o erro voltou.
         assert_eq!(copy("src", false), "error:specialFile:pipe");
@@ -1849,20 +1881,20 @@ mod tests {
         );
 
         // Também uma pasta só de leitura recebe o nome final.
-        copy_item(&d.join("src"), &target, &cancel, None).unwrap();
+        copy_item(&d.join("src"), &target, false, &cancel, None).unwrap();
         assert_eq!(names(), ["src"]);
         assert_eq!(fs::read(target.join("locked/b")).unwrap(), [1u8; 3]);
         assert_eq!(mode_of(&target), 0o500);
 
         // Com o nome já em uso, o que está lá fica e a cópia não deixa sobra.
-        let error = copy_item(&d.join("src/a"), &target, &cancel, None).unwrap_err();
+        let error = copy_item(&d.join("src/a"), &target, false, &cancel, None).unwrap_err();
         assert_eq!(error, String::from(UserError::NameTaken));
         assert_eq!(names(), ["src"]);
         assert!(target.join("locked/b").exists());
 
         // Nem a que falha no meio, mesmo com pastas só de leitura já copiadas.
         cancel.store(true, Ordering::Relaxed);
-        assert!(copy_item(&d.join("src"), &d.join("out/other"), &cancel, None).is_err());
+        assert!(copy_item(&d.join("src"), &d.join("out/other"), false, &cancel, None).is_err());
         assert_eq!(names(), ["src"]);
         for path in ["src", "src/locked", "out/src", "out/src/locked"] {
             chmod(&d.join(path), 0o700);

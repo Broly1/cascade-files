@@ -29,6 +29,26 @@ const asking = (question: TransferQuestion["question"]) =>
     <TransferQuestionDialog asked={{ id: "tr-1", number: 1, kind: "copy", question }} onAnswer={nothing} />,
   );
 
+test("um nome em uso oferece só o que serve para os dois itens", () => {
+  const file = { isDir: false, size: 2048, modified: 1000 };
+  const folder = { isDir: true, size: 0, modified: 2000 };
+  const base = { about: "conflict", name: "x", multiple: true } as const;
+  const no = { canReplace: false, canMerge: false };
+  const files = asking({
+    ...base, ...no, source: { ...file, modified: 5000 }, existing: file, canReplace: true,
+  });
+  assert.match(files, /“x” já existe aqui/);
+  assert.match(files, /Sendo copiado 2,0 KiB [^S]*mais recente/);
+  assert.match(files, /Ignorar.*Manter os dois.*Substituir/);
+  assert.doesNotMatch(files, /Mesclar/);
+  const folders = asking({ ...base, ...no, source: folder, existing: folder, canMerge: true });
+  assert.match(folders, /Nada dela é apagado.*Mesclar/);
+  assert.doesNotMatch(folders, /Substituir|mais recente/);
+  const mixed = asking({ ...base, ...no, source: file, existing: folder });
+  assert.match(mixed, /um não pode substituir o outro/);
+  assert.doesNotMatch(mixed, /Mesclar|Substituir /);
+});
+
 test("a falta de espaço diz quanto falta antes de copiar", () => {
   const text = asking({ about: "noSpace", needed: 3 * 1024 ** 3, available: 1024 ** 3 });
   assert.match(text, /São necessários 3,0 GiB, e o disco tem 1,0 GiB livres/);

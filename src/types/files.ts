@@ -414,10 +414,33 @@ export interface TransferQuestion {
   kind: "copy" | "move";
   question:
     | { about: "failed"; error: string; canRetry: boolean; multiple: boolean }
-    | { about: "noSpace"; needed: number; available: number };
+    | { about: "noSpace"; needed: number; available: number }
+    | {
+        about: "conflict";
+        name: string;
+        source: TransferSide;
+        existing: TransferSide;
+        canReplace: boolean;
+        canMerge: boolean;
+        multiple: boolean;
+      };
 }
 
-export type TransferChoice = "cancel" | "proceed" | "retry" | "skip";
+/** Um dos dois itens que disputam o mesmo nome. */
+export interface TransferSide {
+  isDir: boolean;
+  size: number;
+  modified: number | null;
+}
+
+export type TransferChoice =
+  | "cancel"
+  | "proceed"
+  | "retry"
+  | "skip"
+  | "keepBoth"
+  | "replace"
+  | "merge";
 
 export interface TransferAnswer {
   choice: TransferChoice;
