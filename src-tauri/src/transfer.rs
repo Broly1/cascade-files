@@ -751,6 +751,14 @@ impl<'a> Job<'a> {
             }
         }
         self.sources = items.iter().map(|src| real_place(src)).collect();
+        // Numa busca dá para escolher uma pasta e algo de dentro dela, que já vai com ela.
+        items.retain(|src| {
+            let place = real_place(src);
+            !place
+                .ancestors()
+                .skip(1)
+                .any(|dir| self.sources.contains(dir))
+        });
         let mut total = Size::default();
         let mut needed = 0u64;
         for src in &items {
@@ -1097,7 +1105,8 @@ mod tests {
     #[test]
     fn keeping_both_gives_the_new_one_another_name() {
         let d = two_albums("transfer-both");
-        let sources = [d.join("src/album"), d.join("src/album/same")];
+        let sources = [d.join("src/album"), d.join("src/same")];
+        fs::write(d.join("src/same"), "src").unwrap();
         fs::write(d.join("out/same"), "out").unwrap();
         let answers = [choose(Choice::KeepBoth); 2];
         let (result, _) = answering(Kind::Copy, &sources, d.join("out"), &answers);
@@ -1107,6 +1116,21 @@ mod tests {
             ["album", "album (cópia)", "same", "same (cópia)"]
         );
         assert_eq!(read(d.join("out/same")), "out");
+    }
+
+    #[test]
+    fn what_is_inside_a_chosen_folder_goes_with_it() {
+        for kind in [Kind::Copy, Kind::Move] {
+            let d = two_albums("transfer-inside");
+            let sources = ["src/album/sub/same", "src/album", "src/album/new"];
+            let sources = sources.map(|path| d.join(path));
+            let answers = [choose(Choice::KeepBoth)];
+            let (result, asked) = answering(kind, &sources, d.join("out"), &answers);
+            assert_eq!((result.unwrap().entries.len(), asked.len()), (1, 1));
+            assert_eq!(names(d.join("out")), ["album", "album (cópia)"]);
+            assert_eq!(names(d.join("out/album (cópia)")), ["new", "same", "sub"]);
+            assert_eq!(d.join("src/album").exists(), kind == Kind::Copy);
+        }
     }
 
     #[test]

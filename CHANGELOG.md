@@ -6,6 +6,7 @@
 
 - On disks that support it, such as Btrfs and XFS, a copy is instant and takes no extra space until one of the two files changes.
 - Sparse files, such as virtual machine disks, stay sparse when copied.
+- Choosing a folder and something inside it, as search results allow, copies or moves the folder once instead of handling the inner item twice.
 - Moving to another disk only deletes the originals after the disk has written the copies, so a power cut or an unplugged USB stick cannot lose them. If the disk reports a failure, the originals stay.
 - When an item with the same name is already there, Cascade asks: replace the file, merge the folders, keep both or skip. Merging never deletes what the folder had, and a file is only replaced once the new one is complete.
 - Before copying, or moving to another disk, Cascade checks the free space and asks if it may not be enough.
