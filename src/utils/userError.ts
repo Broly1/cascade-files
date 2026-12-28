@@ -11,6 +11,7 @@ const KEYS: Record<UserErrorCode, TranslationKey> = {
   intoItself: "errorIntoItself",
   transferCancelled: "errorTransferCancelled",
   sourceKept: "errorSourceKept",
+  notFlushed: "errorNotFlushed",
   trashFailed: "errorTrashFailed",
   notInTrash: "errorNotInTrash",
   noRestoreInfo: "errorNoRestoreInfo",

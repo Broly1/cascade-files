@@ -10,7 +10,11 @@ pub(crate) struct TestDir(PathBuf);
 
 impl TestDir {
     pub(crate) fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("cascade-{name}-{}", std::process::id()));
+        Self::inside(&std::env::temp_dir(), name)
+    }
+
+    pub(crate) fn inside(parent: &Path, name: &str) -> Self {
+        let dir = parent.join(format!("cascade-{name}-{}", std::process::id()));
         let _ = remove(&dir, ReadOnly::Unlock);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)

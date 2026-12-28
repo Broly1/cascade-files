@@ -4,7 +4,7 @@ use crate::models::{DocBlock, FileEntry, FilePreview, FsIssue, SpaceInfo};
 use crate::paths::home_dir;
 use crate::preview_cache::{preview_cache_dir, prune_cache};
 use crate::safe_fs::delete::{ReadOnly, Stamp, is_kept, remove, remove_copied, stamp};
-use crate::safe_fs::fsutil::{is_gone, is_writable_dir};
+use crate::safe_fs::fsutil::{flush_disk, is_gone, is_writable_dir, open_disk_of};
 use crate::safe_fs::mounts::WaitedDisks;
 use crate::safe_fs::trash::{self, Listed, Trash};
 use crate::transfer::{Job, Next};
@@ -1046,11 +1046,16 @@ pub(crate) fn move_path_with_progress(
         Err(e) if e.raw_os_error() != Some(libc::EXDEV) => return Err(about(src, io_error(e))),
         Err(_) => {}
     }
+    // Aberta antes da cópia, para saber dos erros de gravação desde o começo.
+    let disk = open_disk_of(dst).map_err(|e| about(src, io_error(e)))?;
     let copied = copy_item(src, dst, replace, cancel, job.as_deref_mut())?;
-    match job {
-        Some(job) => remove_moved(src, &copied, &job.skipped),
-        None => remove_moved(src, &copied, &HashSet::new()),
+    // Até o disco gravar a cópia, a origem é a única que resiste a uma queda de energia.
+    if let Some(job) = job {
+        job.copied(src, copied, disk);
+        return Ok(());
     }
+    flush_disk(&disk).map_err(|_| about(src, UserError::NotFlushed.into()))?;
+    remove_moved(src, &copied, &HashSet::new())
 }
 
 fn move_path(src: &Path, dst: &Path) -> Result<(), String> {

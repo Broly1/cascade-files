@@ -15,6 +15,8 @@ pub(crate) enum UserError {
     TransferCancelled,
     /// Copiado, mas a origem não pôde ser apagada.
     SourceKept,
+    /// O disco não confirmou que gravou a cópia, e a origem ficou.
+    NotFlushed,
     TrashFailed,
     NotInTrash,
     NoRestoreInfo,

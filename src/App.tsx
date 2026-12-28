@@ -2201,17 +2201,21 @@ export default function App() {
                 <div key={t.id} className="transfer-card">
                   <div className="transfer-head">
                     <strong>
-                      {t.kind === "move" ? i18n.t("movingProgress") : i18n.t("copyingProgress")} {pct}%
+                      {t.flushing
+                        ? i18n.t("flushingProgress")
+                        : `${i18n.t(t.kind === "move" ? "movingProgress" : "copyingProgress")} ${pct}%`}
                     </strong>
-                    <button
-                      type="button"
-                      className="transfer-cancel"
-                      onClick={() => void api.cancelTransfer(t.id)}
-                    >
-                      {i18n.t("cancel")}
-                    </button>
+                    {!t.flushing && (
+                      <button
+                        type="button"
+                        className="transfer-cancel"
+                        onClick={() => void api.cancelTransfer(t.id)}
+                      >
+                        {i18n.t("cancel")}
+                      </button>
+                    )}
                   </div>
-                  {t.currentFile && <div className="transfer-file">{t.currentFile}</div>}
+                  {t.currentFile && !t.flushing && <div className="transfer-file">{t.currentFile}</div>}
                   <div className="transfer-bar">
                     <div className="transfer-fill" style={{ width: `${pct}%` }} />
                   </div>
@@ -2219,7 +2223,7 @@ export default function App() {
                     <span>
                       {formatBytes(t.bytesDone, resolvedLang)} / {formatBytes(t.bytesTotal, resolvedLang)}
                     </span>
-                    {t.bytesPerSec > 0 && <span>{formatBytes(t.bytesPerSec, resolvedLang)}/s</span>}
+                    {t.bytesPerSec > 0 && !t.flushing && <span>{formatBytes(t.bytesPerSec, resolvedLang)}/s</span>}
                   </div>
                 </div>
               );

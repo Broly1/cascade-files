@@ -2,15 +2,17 @@
 //! só a pessoa pode responder. Como cada item é copiado fica em `fs_ops`.
 
 use crate::fs_ops::{
-    about, copy_item, entry_from_path, io_error, move_path_with_progress, unique_dest_path,
+    about, copy_item, entry_from_path, io_error, move_path_with_progress, remove_moved,
+    unique_dest_path,
 };
 use crate::host::{local_path, local_paths};
 use crate::models::{FileEntry, TransferProgress};
-use crate::safe_fs::fsutil::{DiskSpace, disk_size};
+use crate::safe_fs::delete::Stamp;
+use crate::safe_fs::fsutil::{DiskSpace, disk_size, flush_disk, is_gone};
 use crate::user_error::UserError;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -245,21 +247,23 @@ pub(crate) struct Tracker<'a> {
     files_done: u64,
     files_total: u64,
     current_file: String,
+    flushing: bool,
     started: Instant,
     last_emit: Instant,
 }
 
-impl<'a> Tracker<'a> {
-    fn new(kind: Kind, live: Option<&'a Live<'a>>) -> Self {
+impl Tracker<'_> {
+    fn new(kind: Kind) -> Self {
         let now = Instant::now();
         Self {
-            live,
+            live: None,
             kind,
             bytes_done: 0,
             bytes_total: 0,
             files_done: 0,
             files_total: 0,
             current_file: String::new(),
+            flushing: false,
             started: now,
             last_emit: now.checked_sub(Duration::from_millis(200)).unwrap_or(now),
         }
@@ -305,6 +309,7 @@ impl<'a> Tracker<'a> {
                 files_done: self.files_done,
                 files_total: self.files_total,
                 bytes_per_sec: bps,
+                flushing: self.flushing,
                 done,
                 cancelled,
             },
@@ -388,6 +393,13 @@ fn takes_space(kind: Kind, src: &Path, dest: &Path) -> bool {
     !(kind == Kind::Move && renamed() || cloned())
 }
 
+/// Uma origem que só pode sair depois que o disco gravar a cópia.
+struct Moved {
+    src: PathBuf,
+    /// `None` numa pasta mesclada: o que havia nela já saiu, e ela só sai se ficou vazia.
+    copied: Option<HashSet<Stamp>>,
+}
+
 /// Uma transferência: o andamento dela e o que já foi decidido.
 pub(crate) struct Job<'a> {
     kind: Kind,
@@ -403,9 +415,30 @@ pub(crate) struct Job<'a> {
     /// As respostas que valem para todos, por `Clash`.
     decided: [Option<Choice>; 3],
     copy_label: &'a str,
+    /// O que já foi copiado para outro disco, na ordem em que deve sair da origem.
+    moved: Vec<Moved>,
+    /// Uma pasta aberta em cada disco que recebeu alguma cópia de `moved`.
+    disks: HashMap<u64, File>,
 }
 
-impl Job<'_> {
+impl<'a> Job<'a> {
+    fn new(kind: Kind, cancel: &'a AtomicBool, copy_label: &'a str) -> Self {
+        Self {
+            kind,
+            cancel,
+            tracker: Tracker::new(kind),
+            ask: None,
+            multiple: false,
+            skip_failures: false,
+            skipped: HashSet::new(),
+            sources: HashSet::new(),
+            decided: [None; 3],
+            copy_label,
+            moved: Vec::new(),
+            disks: HashMap::new(),
+        }
+    }
+
     /// `None` se não há a quem perguntar.
     fn ask(&mut self, question: Question) -> Result<Option<Answer>, String> {
         let Some(ask) = self.ask.as_mut() else {
@@ -478,6 +511,63 @@ impl Job<'_> {
             self.tracker.advance(meta.len());
         }
         self.tracker.file_done();
+    }
+
+    /// Um item foi copiado para outro disco; a origem espera por `finish`.
+    pub(crate) fn copied(&mut self, src: &Path, copied: HashSet<Stamp>, disk: File) {
+        self.moved.push(Moved {
+            src: src.to_path_buf(),
+            copied: Some(copied),
+        });
+        let device = disk.metadata().map_or(u64::MAX, |meta| meta.dev());
+        // A primeira aberta sabe de todos os erros desde então.
+        self.disks.entry(device).or_insert(disk);
+    }
+
+    /// Apaga as origens do que foi movido, depois que o disco gravar as cópias. Como no
+    /// Dolphin, é uma espera só, no fim, e vale também para o que ficou pronto antes de
+    /// uma falha ou de um cancelamento.
+    fn finish<T>(
+        &mut self,
+        mut result: Result<T, String>,
+        flush: impl Fn(&File) -> io::Result<()>,
+    ) -> Result<T, String> {
+        let disks = std::mem::take(&mut self.disks);
+        if !disks.is_empty() {
+            self.tracker.flushing = true;
+            self.tracker.emit(true, false, false);
+        }
+        let mut flushed = true;
+        for disk in disks.values() {
+            flushed &= flush(disk).is_ok();
+        }
+        if !flushed {
+            // Tentar de novo não adianta: o disco só avisa do erro uma vez.
+            return result.and(Err(UserError::NotFlushed.into()));
+        }
+        for Moved { src, copied } in std::mem::take(&mut self.moved) {
+            // Pode ter saído com a pasta em que estava, também escolhida.
+            if is_gone(&src) {
+                continue;
+            }
+            let removed = match copied {
+                Some(copied) => remove_moved(&src, &copied, &self.skipped),
+                // Com algo ignorado dentro, a pasta de origem continua.
+                None if fs::remove_dir(&src).is_ok()
+                    || self.skipped.iter().any(|path| path.starts_with(&src)) =>
+                {
+                    Ok(())
+                }
+                None => Err(about(&src, UserError::SourceKept.into())),
+            };
+            if let Err(error) = removed
+                && result.is_ok()
+                && let Err(error) = self.failed(&src, error)
+            {
+                result = Err(error);
+            }
+        }
+        result
     }
 
     /// Confere um item pedido: há o que fazer com ele?
@@ -633,12 +723,11 @@ impl Job<'_> {
             }
             self.deliver(&item.path(), &target.join(item.file_name()), true)?;
         }
-        // Com algo ignorado dentro, a pasta de origem continua.
-        if self.kind == Kind::Move
-            && fs::remove_dir(src).is_err()
-            && !self.skipped.iter().any(|path| path.starts_with(src))
-        {
-            return Err(about(src, UserError::SourceKept.into()));
+        if self.kind == Kind::Move {
+            self.moved.push(Moved {
+                src: src.to_path_buf(),
+                copied: None,
+            });
         }
         Ok(())
     }
@@ -710,19 +799,16 @@ pub(crate) fn run(
         return Err(UserError::InvalidDestination.into());
     }
     let never = AtomicBool::new(false);
-    let mut job = Job {
+    let mut job = Job::new(
         kind,
-        cancel: live.map_or(&never, |live| &live.control.cancel),
-        tracker: Tracker::new(kind, live),
-        ask: ask.map(|ask| -> Ask<'_> { ask }),
-        multiple: sources.len() > 1,
-        skip_failures: false,
-        skipped: HashSet::new(),
-        sources: HashSet::new(),
-        decided: [None; 3],
+        live.map_or(&never, |live| &live.control.cancel),
         copy_label,
-    };
+    );
+    job.tracker.live = live;
+    job.ask = ask.map(|ask| -> Ask<'_> { ask });
+    job.multiple = sources.len() > 1;
     let result = job.run(sources, dest);
+    let result = job.finish(result, flush_disk);
     let cancelled = job.cancel.load(Ordering::Relaxed);
     job.tracker.emit(true, true, cancelled);
     Ok(Transferred {
@@ -1118,6 +1204,84 @@ mod tests {
         assert!(d.join("x/a").exists());
     }
 
+    /// Uma pasta num disco diferente do de `TestDir`; `None` se este computador não tem.
+    fn other_disk(name: &str) -> Option<TestDir> {
+        let here = fs::metadata(std::env::temp_dir()).unwrap().dev();
+        let shm = Path::new("/dev/shm");
+        fs::metadata(shm)
+            .is_ok_and(|meta| meta.dev() != here)
+            .then(|| TestDir::inside(shm, name))
+    }
+
+    #[test]
+    fn the_original_stays_until_the_disk_has_the_copy() {
+        for flushes in [true, false] {
+            let d = two_albums("transfer-flush");
+            let Some(out) = other_disk("transfer-flush-out") else {
+                return;
+            };
+            write(d.join("one"), 3);
+            write(out.join("album/old"), 3);
+            let cancel = AtomicBool::new(false);
+            let mut ask = |_| choose(Choice::Merge);
+            let mut job = Job::new(Kind::Move, &cancel, "cópia");
+            job.ask = Some(&mut ask);
+            let sources = vec![text(d.join("one")), text(d.join("src/album"))];
+            let result = job.run(sources, &out);
+            assert!(out.join("one").exists() && out.join("album/sub/same").exists());
+            assert!(d.join("one").exists() && d.join("src/album/sub/same").exists());
+
+            let result = job.finish(result, |_| {
+                assert!(d.join("one").exists());
+                flushes.then_some(()).ok_or(io::ErrorKind::Other.into())
+            });
+            assert_eq!(d.join("one").exists(), !flushes);
+            assert_eq!(d.join("src/album").exists(), !flushes);
+            let error = result.map(|entries| entries.len());
+            assert_eq!(
+                error,
+                if flushes {
+                    Ok(2)
+                } else {
+                    Err("error:notFlushed".into())
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn what_was_moved_before_cancelling_leaves_the_source() {
+        let d = TestDir::new("transfer-flush-cancel");
+        let Some(out) = other_disk("transfer-flush-cancel-out") else {
+            return;
+        };
+        write(d.join("a"), 3);
+        write(d.join("b"), 3);
+        write(d.join("c"), 3);
+        write(out.join("b"), 5);
+        let sources = ["a", "b", "c"].map(|name| d.join(name));
+        let answers = [choose(Choice::Cancel)];
+        let (result, _) = answering(Kind::Move, &sources, out.to_path_buf(), &answers);
+        assert_eq!(result.unwrap_err(), "error:transferCancelled");
+        assert_eq!(names(d.to_path_buf()), ["b", "c"]);
+        assert_eq!(names(out.to_path_buf()), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_skipped_file_stays_when_its_folder_goes_to_another_disk() {
+        let d = partly_unreadable("transfer-flush-skip");
+        let Some(out) = other_disk("transfer-flush-skip-out") else {
+            return;
+        };
+        // Também um item que já vai com a pasta dele.
+        let sources = [d.join("src"), d.join("src/a")];
+        let (result, asked) = answering(Kind::Move, &sources, out.to_path_buf(), &[SKIP; 2]);
+        assert_eq!((result.unwrap().skipped, asked.len()), (2, 2));
+        assert_eq!(names(d.join("src")), ["locked", "sub"]);
+        assert_eq!(names(d.join("src/sub")), ["locked"]);
+        assert_eq!(names(out.join("src")), ["a", "sub"]);
+    }
+
     #[test]
     fn what_may_not_fit_is_asked_before_starting() {
         let check = |needed, available, choice| {
@@ -1127,18 +1291,8 @@ mod tests {
                 asked.push(question);
                 Answer { choice, all: false }
             };
-            let mut job = Job {
-                kind: Kind::Copy,
-                cancel: &cancel,
-                tracker: Tracker::new(Kind::Copy, None),
-                ask: Some(&mut ask),
-                multiple: false,
-                skip_failures: false,
-                skipped: HashSet::new(),
-                sources: HashSet::new(),
-                decided: [None; 3],
-                copy_label: "cópia",
-            };
+            let mut job = Job::new(Kind::Copy, &cancel, "cópia");
+            job.ask = Some(&mut ask);
             let result = job.check_space(needed, available);
             (result, asked)
         };

@@ -5,6 +5,7 @@ use crate::models::{FsIssue, IssueKind};
 use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -119,6 +120,33 @@ impl DiskSpace {
     }
 }
 
+/// Uma pasta já aberta no disco em que `path` vai ficar. A pasta dele pode aceitar
+/// arquivos novos e não se deixar ler: aí serve uma acima dela, no mesmo disco.
+pub(crate) fn open_disk_of(path: &Path) -> io::Result<fs::File> {
+    let parent = path.parent().unwrap_or(path);
+    let refused = match fs::File::open(parent) {
+        Ok(dir) => return Ok(dir),
+        Err(e) => e,
+    };
+    let device = fs::metadata(parent)?.dev();
+    fs::canonicalize(parent)?
+        .ancestors()
+        .filter_map(|dir| fs::File::open(dir).ok())
+        .find(|dir| dir.metadata().is_ok_and(|meta| meta.dev() == device))
+        .ok_or(refused)
+}
+
+/// Espera o disco de `file` gravar tudo o que já foi escrito nele. Um erro de gravação
+/// só aparece aqui se `file` foi aberto antes dela.
+pub(crate) fn flush_disk(file: &fs::File) -> io::Result<()> {
+    // SAFETY: o descritor fica aberto durante a chamada.
+    if unsafe { libc::syncfs(file.as_raw_fd()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// O que o arquivo ocupa; um arquivo esparso ocupa menos que o tamanho.
 pub(crate) fn disk_size(meta: &fs::Metadata) -> u64 {
     meta.len().min(meta.blocks().saturating_mul(512))
@@ -161,7 +189,6 @@ pub(crate) fn open_dir_nofollow(path: &Path) -> io::Result<fs::File> {
 /// Caminho que passa pelo descritor aberto: trocar a pasta por um link no meio
 /// da exclusão não desvia o que é apagado.
 pub(crate) fn fd_path(handle: &fs::File) -> PathBuf {
-    use std::os::fd::AsRawFd;
     PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
 }
 

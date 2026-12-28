@@ -334,6 +334,7 @@ pub struct TransferProgress {
     pub files_done: u64,
     pub files_total: u64,
     pub bytes_per_sec: u64,
+    pub flushing: bool,
     pub done: bool,
     pub cancelled: bool,
 }

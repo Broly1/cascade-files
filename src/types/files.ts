@@ -295,6 +295,7 @@ export type UserErrorCode =
   | "intoItself"
   | "transferCancelled"
   | "sourceKept"
+  | "notFlushed"
   | "trashFailed"
   | "notInTrash"
   | "noRestoreInfo"
@@ -463,6 +464,8 @@ export interface TransferProgress {
   filesDone: number;
   filesTotal: number;
   bytesPerSec: number;
+  /** Tudo foi copiado, e falta o disco gravar: não há mais o que cancelar. */
+  flushing: boolean;
   done: boolean;
   cancelled: boolean;
 }
