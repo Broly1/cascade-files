@@ -2,6 +2,7 @@ import { AlertTriangle } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type { TransferAnswer, TransferChoice, TransferQuestion } from "../types/files";
+import { formatBytes } from "../utils/format";
 import { describeUserError } from "../utils/userError";
 import { ModalDialog } from "./ModalDialog";
 
@@ -19,7 +20,7 @@ interface Action {
 interface Content {
   title: string;
   body: ReactNode;
-  /** Sem "Cancelar", que sempre está lá. */
+  /** Sem "Cancelar", que sempre está lá. O foco começa na primeira. */
   actions: Action[];
   /** O texto de "fazer o mesmo com os próximos", se houver próximos. */
   all?: string;
@@ -27,12 +28,21 @@ interface Content {
 
 /** O que uma cópia em andamento só pode decidir com a pessoa. Ela espera a resposta. */
 export function TransferQuestionDialog({ asked, onAnswer }: Props) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const first = useRef<HTMLButtonElement>(null);
   const [all, setAll] = useState(false);
   const { question, kind } = asked;
 
   const describe = (): Content => {
+    if (question.about === "noSpace") {
+      const needed = formatBytes(question.needed, lang);
+      const available = formatBytes(question.available, lang);
+      return {
+        title: t("noSpaceTitle"),
+        body: <p className="dlg-desc">{t("noSpaceDesc", { needed, available })}</p>,
+        actions: [{ choice: "proceed", label: t("transferProceed") }],
+      };
+    }
     const skip: Action[] = question.multiple ? [{ choice: "skip", label: t("transferSkip") }] : [];
     return {
       title: t(kind === "move" ? "moveFailedTitle" : "copyFailedTitle"),
@@ -46,6 +56,9 @@ export function TransferQuestionDialog({ asked, onAnswer }: Props) {
 
   const { title, body, actions, all: allLabel } = describe();
   const cancel = () => onAnswer({ choice: "cancel", all: false });
+
+  // Seguir sem espaço não pode ser a resposta de um Enter distraído.
+  const focused = question.about === "noSpace" ? -1 : 0;
 
   return (
     <ModalDialog
@@ -65,13 +78,13 @@ export function TransferQuestionDialog({ asked, onAnswer }: Props) {
         </label>
       )}
       <div className="dlg-actions transfer-actions">
-        <button ref={actions.length ? undefined : first} type="button" className="btn" onClick={cancel}>
+        <button ref={actions[focused] ? undefined : first} type="button" className="btn" onClick={cancel}>
           {t("cancel")}
         </button>
         {actions.map((action, i) => (
           <button
             key={action.choice}
-            ref={i === 0 ? first : undefined}
+            ref={i === focused ? first : undefined}
             type="button"
             className={`btn ${action.className ?? ""}`}
             onClick={(e) => {

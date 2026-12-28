@@ -412,10 +412,12 @@ export interface TransferQuestion {
   id: string;
   number: number;
   kind: "copy" | "move";
-  question: { about: "failed"; error: string; canRetry: boolean; multiple: boolean };
+  question:
+    | { about: "failed"; error: string; canRetry: boolean; multiple: boolean }
+    | { about: "noSpace"; needed: number; available: number };
 }
 
-export type TransferChoice = "cancel" | "retry" | "skip";
+export type TransferChoice = "cancel" | "proceed" | "retry" | "skip";
 
 export interface TransferAnswer {
   choice: TransferChoice;

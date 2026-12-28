@@ -6,6 +6,7 @@
 
 - On disks that support it, such as Btrfs and XFS, a copy is instant and takes no extra space until one of the two files changes.
 - Sparse files, such as virtual machine disks, stay sparse when copied.
+- Before copying, or moving to another disk, Cascade checks the free space and asks if it may not be enough.
 - When an item cannot be copied or moved, Cascade asks: try again, skip it, skip every one that fails or cancel. What is skipped stays where it was.
 - Pasting always says why when nothing can be pasted: no files copied, a clipboard that does not answer, a paste still running or a place that takes no files.
 - Shortcuts such as `Ctrl+C` and `Ctrl+V` work with Cyrillic, Greek and other non-Latin keyboard layouts.

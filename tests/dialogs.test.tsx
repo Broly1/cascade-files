@@ -29,6 +29,12 @@ const asking = (question: TransferQuestion["question"]) =>
     <TransferQuestionDialog asked={{ id: "tr-1", number: 1, kind: "copy", question }} onAnswer={nothing} />,
   );
 
+test("a falta de espaço diz quanto falta antes de copiar", () => {
+  const text = asking({ about: "noSpace", needed: 3 * 1024 ** 3, available: 1024 ** 3 });
+  assert.match(text, /São necessários 3,0 GiB, e o disco tem 1,0 GiB livres/);
+  assert.match(text, /Cancelar.*Continuar assim mesmo/);
+});
+
 test("uma falha só oferece seguir se houver outros itens", () => {
   const failed = { about: "failed", error: "error:noPermission:a.txt", canRetry: true } as const;
   const many = asking({ ...failed, multiple: true });

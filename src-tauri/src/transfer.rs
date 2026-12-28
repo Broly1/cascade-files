@@ -6,10 +6,13 @@ use crate::fs_ops::{
 };
 use crate::host::{local_path, local_paths};
 use crate::models::{FileEntry, TransferProgress};
+use crate::safe_fs::fsutil::{DiskSpace, disk_size};
 use crate::user_error::UserError;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -38,12 +41,15 @@ pub(crate) enum Question {
         /// Há mais do que este item: dá para seguir sem ele.
         multiple: bool,
     },
+    /// O que será copiado parece não caber no disco.
+    NoSpace { needed: u64, available: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Choice {
     Cancel,
+    Proceed,
     Retry,
     Skip,
 }
@@ -259,39 +265,69 @@ impl<'a> Tracker<'a> {
     }
 }
 
-fn measure_tree(
-    p: &Path,
-    cancel: &AtomicBool,
-    visited: &mut HashSet<PathBuf>,
-) -> Result<(u64, u64), String> {
+/// O que há num item, com tudo o que estiver dentro dele.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Size {
+    bytes: u64,
+    files: u64,
+    /// O que ocupa no disco; um arquivo esparso ocupa menos que o tamanho.
+    disk: u64,
+}
+
+impl Size {
+    fn add(&mut self, other: Self) {
+        self.bytes = self.bytes.saturating_add(other.bytes);
+        self.files = self.files.saturating_add(other.files);
+        self.disk = self.disk.saturating_add(other.disk);
+    }
+}
+
+fn measure_tree(path: &Path, cancel: &AtomicBool) -> Result<Size, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err(UserError::TransferCancelled.into());
     }
-    let sym = fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-    if sym.file_type().is_symlink() {
-        return Ok((0, 1));
+    let meta = fs::symlink_metadata(path).map_err(io_error)?;
+    if meta.is_symlink() {
+        return Ok(Size {
+            files: 1,
+            ..Size::default()
+        });
     }
-    if sym.is_dir() {
-        let Ok(canon) = fs::canonicalize(p) else {
-            return Ok((0, 0));
-        };
-        if !visited.insert(canon.clone()) {
-            return Ok((0, 0));
-        }
-        let mut bytes = 0u64;
-        let mut files = 0u64;
-        if let Ok(rd) = fs::read_dir(p) {
-            for item in rd.flatten() {
-                let (b, f) = measure_tree(&item.path(), cancel, visited)?;
-                bytes = bytes.saturating_add(b);
-                files = files.saturating_add(f);
-            }
-        }
-        visited.remove(&canon);
-        Ok((bytes, files))
-    } else {
-        Ok((sym.len(), 1))
+    if !meta.is_dir() {
+        return Ok(Size {
+            bytes: meta.len(),
+            files: 1,
+            disk: disk_size(&meta),
+        });
     }
+    let mut size = Size::default();
+    // Sem seguir links, não há como andar em círculo.
+    for item in fs::read_dir(path).into_iter().flatten().flatten() {
+        if let Ok(inside) = measure_tree(&item.path(), cancel) {
+            size.add(inside);
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(UserError::TransferCancelled.into());
+    }
+    Ok(size)
+}
+
+/// Copiar `src` para a pasta `dest` vai ocupar espaço? Mover no mesmo disco não ocupa,
+/// nem copiar onde os blocos são divididos com a origem (ver `copy_data`).
+fn takes_space(kind: Kind, src: &Path, dest: &Path) -> bool {
+    let renamed = || {
+        let of = |meta: io::Result<fs::Metadata>| meta.ok().map(|meta| meta.dev());
+        let dest = of(fs::metadata(dest));
+        dest.is_some() && dest == of(fs::symlink_metadata(src))
+    };
+    let cloned = || {
+        // Num btrfs cada subvolume é um dispositivo: valem o tipo e o tamanho do disco.
+        let source = src.parent().and_then(DiskSpace::of);
+        DiskSpace::of(dest)
+            .is_some_and(|disk| disk.clones && Some(disk.id()) == source.map(|s| s.id()))
+    };
+    !(kind == Kind::Move && renamed() || cloned())
 }
 
 /// Uma transferência: o andamento dela e o que já foi decidido.
@@ -351,12 +387,24 @@ impl Job<'_> {
 
     /// Deixa um item de fora, também do total que o andamento promete.
     fn skip(&mut self, src: &Path) {
-        if let Ok((bytes, files)) = measure_tree(src, self.cancel, &mut HashSet::new()) {
+        if let Ok(size) = measure_tree(src, self.cancel) {
             let tracker = &mut self.tracker;
-            tracker.bytes_total = tracker.bytes_total.saturating_sub(bytes);
-            tracker.files_total = tracker.files_total.saturating_sub(files);
+            tracker.bytes_total = tracker.bytes_total.saturating_sub(size.bytes);
+            tracker.files_total = tracker.files_total.saturating_sub(size.files);
         }
         self.skipped.insert(src.to_path_buf());
+    }
+
+    /// Pergunta antes de começar algo que talvez não caiba. É uma conta por cima: um disco
+    /// que comprime ou um item ignorado depois podem fazê-la caber.
+    fn check_space(&mut self, needed: u64, available: Option<u64>) -> Result<(), String> {
+        let Some(available) = available.filter(|available| needed > *available) else {
+            return Ok(());
+        };
+        match self.ask(Question::NoSpace { needed, available })? {
+            Some(_) => Ok(()),
+            None => Err(UserError::DiskFull.into()),
+        }
     }
 
     /// Confere um item pedido. `None` se não há o que fazer com ele.
@@ -412,12 +460,19 @@ impl Job<'_> {
                 break;
             }
         }
+        let mut total = Size::default();
+        let mut needed = 0u64;
         for (src, _) in &items {
-            if let Ok((bytes, files)) = measure_tree(src, self.cancel, &mut HashSet::new()) {
-                self.tracker.bytes_total = self.tracker.bytes_total.saturating_add(bytes);
-                self.tracker.files_total = self.tracker.files_total.saturating_add(files);
+            if let Ok(size) = measure_tree(src, self.cancel) {
+                total.add(size);
+                if size.disk > 0 && takes_space(self.kind, src, &real_dest) {
+                    needed = needed.saturating_add(size.disk);
+                }
             }
         }
+        self.tracker.bytes_total = total.bytes;
+        self.tracker.files_total = total.files;
+        self.check_space(needed, DiskSpace::of(&real_dest).map(|disk| disk.available))?;
         self.tracker.emit(true, false, false);
 
         let mut entries = Vec::with_capacity(items.len());
@@ -536,6 +591,7 @@ mod tests {
     use crate::fs_ops::copy_recursive_inner;
     use crate::fs_ops::remove_moved;
     use crate::test_dir::{TestDir, chmod, write};
+    use std::fs::File;
 
     const SKIP: Answer = Answer {
         choice: Choice::Skip,
@@ -682,6 +738,57 @@ mod tests {
         assert!(!src.join("a").exists());
         assert!(src.join("twin").exists() && src.join("empty").exists());
         assert!(src.join("half/a").exists());
+    }
+
+    #[test]
+    fn what_may_not_fit_is_asked_before_starting() {
+        let check = |needed, available, choice| {
+            let cancel = AtomicBool::new(false);
+            let mut asked = Vec::new();
+            let mut ask = |question| {
+                asked.push(question);
+                Answer { choice, all: false }
+            };
+            let mut job = Job {
+                kind: Kind::Copy,
+                cancel: &cancel,
+                tracker: Tracker::new(Kind::Copy, None),
+                ask: Some(&mut ask),
+                multiple: false,
+                skip_failures: false,
+                skipped: HashSet::new(),
+            };
+            let result = job.check_space(needed, available);
+            (result, asked)
+        };
+        let full = Question::NoSpace {
+            needed: 11,
+            available: 10,
+        };
+        assert_eq!(check(10, Some(10), Choice::Cancel), (Ok(()), vec![]));
+        // Alguns discos de rede não dizem quanto têm.
+        assert_eq!(check(10, None, Choice::Cancel), (Ok(()), vec![]));
+        assert_eq!(
+            check(11, Some(10), Choice::Proceed),
+            (Ok(()), vec![full.clone()])
+        );
+        let cancelled = Err("error:transferCancelled".into());
+        assert_eq!(check(11, Some(10), Choice::Cancel), (cancelled, vec![full]));
+    }
+
+    #[test]
+    fn a_move_within_the_disk_takes_no_space() {
+        let d = TestDir::new("transfer-space");
+        write(d.join("a"), 100_000);
+        assert!(!takes_space(Kind::Move, &d.join("a"), &d));
+        assert!(!takes_space(Kind::Copy, &d.join("a"), &d) || !DiskSpace::of(&d).unwrap().clones);
+        File::create_new(d.join("b"))
+            .unwrap()
+            .set_len(1 << 30)
+            .unwrap();
+        let size = measure_tree(&d, &AtomicBool::new(false)).unwrap();
+        assert_eq!((size.bytes, size.files), ((1 << 30) + 100_000, 2));
+        assert!(size.disk < 1 << 29);
     }
 
     #[test]

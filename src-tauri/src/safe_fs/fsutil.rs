@@ -76,6 +76,49 @@ pub(crate) fn dir_refusal(path: &Path) -> Option<IssueKind> {
     is_mounted(path, &meta, device).then_some(IssueKind::OtherDevice)
 }
 
+/// O espaço do disco em que uma pasta está.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DiskSpace {
+    /// Livre para quem não é administrador.
+    pub(crate) available: u64,
+    blocks: u64,
+    kind: libc::__fsword_t,
+    /// Uma cópia dentro dele divide os blocos com a origem.
+    pub(crate) clones: bool,
+}
+
+impl DiskSpace {
+    /// `None` se o disco não diz, como alguns de rede.
+    pub(crate) fn of(dir: &Path) -> Option<Self> {
+        const BTRFS: libc::__fsword_t = 0x9123_683E;
+        const XFS: libc::__fsword_t = 0x5846_5342;
+        const BCACHEFS: libc::__fsword_t = 0xCA45_1A4E;
+        let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: zero é um valor válido para os dois tipos, e o caminho termina em NUL.
+        let (space, kind) = unsafe {
+            let mut space: libc::statvfs = std::mem::zeroed();
+            let mut kind: libc::statfs = std::mem::zeroed();
+            if libc::statvfs(path.as_ptr(), &mut space) != 0
+                || libc::statfs(path.as_ptr(), &mut kind) != 0
+            {
+                return None;
+            }
+            (space, kind.f_type)
+        };
+        (space.f_blocks > 0).then(|| Self {
+            available: space.f_bavail.saturating_mul(space.f_frsize),
+            blocks: space.f_blocks,
+            kind,
+            clones: [BTRFS, XFS, BCACHEFS].contains(&kind),
+        })
+    }
+
+    /// Igual em todas as montagens de um mesmo disco.
+    pub(crate) fn id(&self) -> (libc::__fsword_t, u64) {
+        (self.kind, self.blocks)
+    }
+}
+
 /// O que o arquivo ocupa; um arquivo esparso ocupa menos que o tamanho.
 pub(crate) fn disk_size(meta: &fs::Metadata) -> u64 {
     meta.len().min(meta.blocks().saturating_mul(512))
