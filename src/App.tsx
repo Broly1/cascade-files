@@ -116,6 +116,10 @@ const makeTab = (): TabState => ({
   search: "",
 });
 
+/** Demora o bastante para valer um cartão? Um que surge e some logo só distrai. */
+const isLongTransfer = (t: TransferProgress & { startedAt: number }) =>
+  t.bytesTotal >= 2 * 1024 * 1024 || Date.now() - t.startedAt > 250;
+
 export default function App() {
   const [places, setPlaces] = useState<SidebarPlace[]>([]);
   const [pinned, setPinned] = useState<string[]>([]);
@@ -1775,6 +1779,13 @@ export default function App() {
     };
   }, []);
 
+  // Enquanto o disco grava não chega nenhum aviso: o cartão tem de aparecer sozinho.
+  useEffect(() => {
+    if (Object.values(transfers).every(isLongTransfer)) return;
+    const timer = window.setTimeout(() => setTransfers((prev) => ({ ...prev })), 300);
+    return () => window.clearTimeout(timer);
+  }, [transfers]);
+
   const selPath = selectedEntry?.path ?? null;
   const selMod = selectedEntry?.modified ?? null;
   const selSize = selectedEntry?.size ?? null;
@@ -2188,12 +2199,10 @@ export default function App() {
           onAnswer={(reply) => transferQuestions.answer(transferQuestions.question!, reply)}
         />
       )}
-      {Object.values(transfers).some(
-        (t) => t.bytesTotal >= 2 * 1024 * 1024 || Date.now() - t.startedAt > 250,
-      ) && (
+      {Object.values(transfers).some(isLongTransfer) && (
         <div className="transfer-stack" aria-live="polite">
           {Object.values(transfers)
-            .filter((t) => t.bytesTotal >= 2 * 1024 * 1024 || Date.now() - t.startedAt > 250)
+            .filter(isLongTransfer)
             .map((t) => {
               const pct =
                 t.bytesTotal > 0 ? Math.min(100, Math.round((t.bytesDone / t.bytesTotal) * 100)) : 0;
