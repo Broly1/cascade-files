@@ -909,19 +909,34 @@ export default function App() {
 
   const paste = async (destDir?: string) => {
     const targetDir = destDir ?? activeCol?.path;
-    if (!targetDir || isVirtual(targetDir)) return;
+    // Todo motivo para não colar aparece: um Ctrl+V sem efeito nenhum parece defeito.
+    if (!targetDir || isVirtual(targetDir)) {
+      notify(t("errorInvalidDestination"));
+      return;
+    }
+    if (pasting.current) {
+      notify(t("pasteBusy"));
+      return;
+    }
     let sourceMode = clipboard.mode;
     let sourcePaths = clipboard.paths;
+    let unread: unknown = null;
     try {
       const sys = await api.getSystemClipboard();
       if (sys.paths.length > 0) {
         sourceMode = sys.mode;
         sourcePaths = sys.paths;
       }
-    } catch {
-      // Fallback para área de transferência interna se a leitura do SO falhar
+    } catch (e) {
+      // Sem ler a do sistema, ainda serve o que foi copiado aqui.
+      unread = e;
     }
-    if (!sourcePaths.length || pasting.current) return;
+    if (!sourcePaths.length) {
+      if (unread) notifyError(unread);
+      else notify(t("nothingToPaste"));
+      return;
+    }
+    if (pasting.current) return;
     pasting.current = true;
     try {
       if (sourceMode === "cut") {

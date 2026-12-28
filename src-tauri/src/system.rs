@@ -1120,16 +1120,14 @@ pub async fn get_system_clipboard(app: tauri::AppHandle) -> Result<SystemClipboa
         .map_err(|e| e.to_string())?;
 
         let data = tauri::async_runtime::spawn_blocking(move || {
-            rx.recv_timeout(std::time::Duration::from_millis(1500))
+            // Quem copiou é quem entrega o conteúdo, e pode demorar.
+            rx.recv_timeout(std::time::Duration::from_secs(5))
         })
         .await
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|_| SystemClipboardData {
-            mode: "copy".into(),
-            paths: Vec::new(),
-        });
+        .map_err(|e| e.to_string())?;
 
-        Ok(data)
+        // Sem resposta não é o mesmo que nada copiado: a interface avisa.
+        data.map_err(|_| UserError::ClipboardFailed.into())
     }
 }
 

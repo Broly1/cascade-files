@@ -4,6 +4,7 @@
 
 ### Folders
 
+- Pasting always says why when nothing can be pasted: no files copied, a clipboard that does not answer, a paste still running or a place that takes no files.
 - Shortcuts such as `Ctrl+C` and `Ctrl+V` work with Cyrillic, Greek and other non-Latin keyboard layouts.
 
 ## 0.5.0 - 2026-12-28
