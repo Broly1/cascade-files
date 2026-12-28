@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getAssetUrl, getEntryUrl } from "../api/tauri";
+import { useWindowed } from "../hooks/useWindowed";
 import { useI18n } from "../i18n";
 import type {
   ColumnData,
@@ -12,6 +13,16 @@ import type {
 import { DocBlocksView } from "./DocBlocksView";
 import { FileIcon } from "./FileIcon";
 import { Picture } from "./Picture";
+
+/** O mesmo que .gallery-tile e .gallery-strip em App.css. */
+const TILE_WIDTH = 74;
+const TILE_GAP = 8;
+const TILES = { pitch: TILE_WIDTH + TILE_GAP, perLine: 1, offset: 14 };
+
+/** O lugar dos itens que não estão na tela. O espaço até o vizinho já conta nele. */
+const TileSpace = ({ width }: { width: number }) => (
+  <div style={{ width: width - TILE_GAP, flexShrink: 0 }} />
+);
 
 interface Props {
   entries: FileEntry[];
@@ -56,6 +67,7 @@ export function GalleryView(p: Props) {
 
   const selected =
     p.entries.find((e) => e.path === p.column.selected) ?? p.entries[0] ?? null;
+  const tiles = useWindowed(() => stripRef.current, { count: p.entries.length, ...TILES }, true);
   const activePreview =
     p.preview && selected && p.preview.entry.path === selected.path ? p.preview : null;
 
@@ -63,10 +75,13 @@ export function GalleryView(p: Props) {
     setMediaPlaying(false);
     setMediaFailed(false);
     if (!selected || !stripRef.current) return;
-    const el = stripRef.current.querySelector(".gallery-tile.selected");
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
-    }
+    const strip = stripRef.current;
+    const index = p.entries.indexOf(selected);
+    const middle = TILES.offset + index * TILES.pitch + TILE_WIDTH / 2;
+    const left = Math.max(0, middle - strip.clientWidth / 2);
+    // Muito longe, a animação passaria por milhares de itens.
+    const far = Math.abs(left - strip.scrollLeft) > 5 * strip.clientWidth;
+    strip.scrollTo({ left, behavior: far ? "auto" : "smooth" });
   }, [selected?.path]);
 
   const ver = selected
@@ -255,7 +270,8 @@ export function GalleryView(p: Props) {
       </div>
 
       <div className="gallery-strip" ref={stripRef}>
-        {p.entries.map((e) => {
+        {tiles.before > 0 && <TileSpace width={tiles.before} />}
+        {p.entries.slice(tiles.start, tiles.end).map((e) => {
           const isSel =
             p.column.selectedPaths.includes(e.path) || selected?.path === e.path;
           const isCut = p.cutPaths.has(e.path);
@@ -330,6 +346,7 @@ export function GalleryView(p: Props) {
             </div>
           );
         })}
+        {tiles.after > 0 && <TileSpace width={tiles.after} />}
       </div>
     </div>
   );

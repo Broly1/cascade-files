@@ -624,7 +624,7 @@ img[data-loading] { background: transparent !important; border-color: transparen
   height: 32px; padding: 0; margin: 0 4px; border-radius: 6px;
 }
 .list-row > span { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-row:nth-child(odd) { background: var(--bg-zebra); }
+.list-row.zebra { background: var(--bg-zebra); }
 .list-row:hover { background: var(--bg-hover); }
 .list-row.selected {
   background: var(--sel-bg);
@@ -662,6 +662,9 @@ img[data-loading] { background: transparent !important; border-color: transparen
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   padding: 1px 5px; border-radius: 4px;
 }
+/* numa pasta grande toda linha tem a mesma altura, a de um nome em duas linhas */
+.grid-container.uniform .grid-card { height: calc(var(--zoom-grid-box, 74px) + 24px + 2.5em); }
+.grid-container.uniform .grid-card:has(> .tag-dots) .grid-label { -webkit-line-clamp: 1; }
 .grid-card.selected .grid-label { background: var(--sel-bg); color: var(--sel-fg); font-weight: 500; }
 
 /* tabs */

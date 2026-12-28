@@ -14,9 +14,14 @@ import {
   nearestColumn,
 } from "../utils/columnLayout";
 import { sortEntries } from "../utils/format";
+import { revealPosition } from "../utils/visibleRange";
 import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
 import { ResizeHandle } from "./ResizeHandle";
+import { WindowedRows } from "./WindowedRows";
+
+/** O mesmo que o padding de .column em App.css. */
+const COLUMN_PADDING = 4;
 
 interface Props {
   tabId?: string;
@@ -77,6 +82,9 @@ export function MillerColumns({
   });
   const columnsRef = useRef(columns);
   const activeIndexRef = useRef(activeIndex);
+  /** Os itens de cada coluna na ordem em que aparecem. */
+  const visibleRef = useRef<FileEntry[][]>([]);
+  const { rowIcon: rowIconSize, columnsRowHeight: rowHeight } = zoomMetrics(iconScale);
   columnsRef.current = columns;
   activeIndexRef.current = activeIndex;
 
@@ -143,21 +151,15 @@ export function MillerColumns({
     }
 
     const activeWrapEl = el.children[activeIndex] as HTMLElement | undefined;
-    const activeColEl = activeWrapEl?.querySelector<HTMLElement>(".column") ?? undefined;
-    const selectedRow =
-      activeColEl?.querySelector<HTMLElement>(".row.selected.primary") ??
-      activeColEl?.querySelector<HTMLElement>(".row.selected");
-    if (activeColEl && selectedRow) {
-      const colRect = activeColEl.getBoundingClientRect();
-      const rowRect = selectedRow.getBoundingClientRect();
-      const rowTop = activeColEl.scrollTop + (rowRect.top - colRect.top) - activeColEl.clientTop;
-      const rowBottom = rowTop + rowRect.height;
-      const pad = 4;
-      if (rowTop < activeColEl.scrollTop + pad) {
-        activeColEl.scrollTop = Math.max(0, rowTop - pad);
-      } else if (rowBottom > activeColEl.scrollTop + activeColEl.clientHeight - pad) {
-        activeColEl.scrollTop = rowBottom - activeColEl.clientHeight + pad;
-      }
+    const activeColEl = activeWrapEl?.querySelector<HTMLElement>(".column");
+    const list = visibleRef.current[activeIndex] ?? [];
+    // Pela conta, e não pelo elemento: numa pasta grande a linha pode ainda não existir.
+    const index = curSelected ? list.findIndex((entry) => entry.path === curSelected) : -1;
+    if (activeColEl && index >= 0) {
+      const layout = { count: list.length, pitch: rowHeight, perLine: 1, offset: COLUMN_PADDING };
+      const { scrollTop, clientHeight } = activeColEl;
+      const next = revealPosition(layout, index, scrollTop, clientHeight);
+      if (next !== scrollTop) activeColEl.scrollTop = next;
     }
 
     const targetIdx = childJustOpened ? childIdx : activeIndex;
@@ -257,7 +259,7 @@ export function MillerColumns({
   };
 
   const q = search.trim().toLowerCase();
-  const rowIconSize = zoomMetrics(iconScale).rowIcon;
+  visibleRef.current = [];
 
   return (
     <div
@@ -272,6 +274,7 @@ export function MillerColumns({
             ? col.entries.filter((e) => e.name.toLowerCase().includes(q))
             : col.entries;
         const visible = sortEntries(filtered, sort);
+        visibleRef.current[i] = visible;
         const isVirtualCol = col.path.startsWith("cascade://");
 
         return (
@@ -310,7 +313,8 @@ export function MillerColumns({
             {visible.length === 0 && (
               <div className="col-empty">{q ? t("nothingFound") : t("emptyFolder")}</div>
             )}
-            {visible.map((entry) => {
+            <WindowedRows entries={visible} rowHeight={rowHeight} offset={COLUMN_PADDING}>
+              {(entry) => {
               const isSelected = col.selectedPaths.includes(entry.path) || col.selected === entry.path;
               const isPrimary = col.selected === entry.path;
               const isCut = cutPaths.has(entry.path);
@@ -386,7 +390,8 @@ export function MillerColumns({
                   {entry.isDir && <ChevronRight size={14} className="chev" />}
                 </div>
               );
-            })}
+            }}
+            </WindowedRows>
             </div>
             <ResizeHandle
               className="col-resizer"

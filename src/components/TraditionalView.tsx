@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useMarqueeSelection } from "../hooks/useMarqueeSelection";
+import { useWindowed } from "../hooks/useWindowed";
 import { useI18n } from "../i18n";
 import type {
   ColumnData,
@@ -12,8 +13,24 @@ import type {
   TagDef,
 } from "../types/files";
 import { formatBytes, formatDate } from "../utils/format";
+import { revealPosition } from "../utils/visibleRange";
 import { zoomMetrics, zoomStyle } from "../utils/zoom";
 import { FileIcon } from "./FileIcon";
+import { WindowedRows } from "./WindowedRows";
+
+/** O mesmo que o padding e o gap de .grid-container em App.css. */
+const GRID_PADDING = 12;
+const GRID_GAP = 6;
+
+/** Quantos cartões há por linha e a altura de cada uma, medidos na tela. */
+function measureCards(grid: HTMLElement): { perLine: number; pitch: number } | null {
+  const card = grid.querySelector(".grid-card");
+  if (!card) return null;
+  return {
+    perLine: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+    pitch: card.getBoundingClientRect().height + GRID_GAP,
+  };
+}
 
 interface Props {
   entries: FileEntry[];
@@ -70,11 +87,48 @@ export function TraditionalView(p: Props) {
     };
   }, []);
 
+  const zoom = zoomMetrics(p.iconScale);
+  // Quantos cartões cabem numa linha, e a altura dela: dependem da janela e da fonte.
+  const [cards, setCards] = useState({ perLine: 1, pitch: zoom.gridBox + 60 });
+  const layout =
+    p.mode === "list"
+      ? { count: p.entries.length, pitch: zoom.listRowHeight, perLine: 1, offset: 0 }
+      : { count: p.entries.length, ...cards, offset: GRID_PADDING };
+  const grid = useWindowed(() => root.current, layout);
+  const { gridRef } = p;
+
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (p.mode !== "grid" || !grid.active || !el) return;
+    const measure = () => {
+      const next = measureCards(el);
+      if (!next) return;
+      setCards((prev) => (prev.perLine === next.perLine && prev.pitch === next.pitch ? prev : next));
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(el);
+    return () => resized.disconnect();
+  }, [p.mode, p.iconScale, grid.active, gridRef]);
+
+  // As medidas da grade podem mudar sem que a seleção mude: aí não é hora de rolar.
+  const latest = useRef({ layout, entries: p.entries });
+  latest.current = { layout, entries: p.entries };
   useEffect(() => {
-    const target =
-      root.current?.querySelector(".selected.primary") ?? root.current?.querySelector(".selected");
-    target?.scrollIntoView({ block: "nearest" });
-  }, [p.column.selected, p.mode]);
+    const el = root.current;
+    const index = latest.current.entries.findIndex((e) => e.path === p.column.selected);
+    if (!el || index < 0) return;
+    if (!grid.active) {
+      const target = el.querySelector(".selected.primary") ?? el.querySelector(".selected");
+      target?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const { scrollTop, clientHeight } = el;
+    // Ao entrar na grade, o que está em `cards` ainda pode ser só uma estimativa.
+    const now = p.mode === "grid" && gridRef.current ? measureCards(gridRef.current) : null;
+    const next = revealPosition({ ...latest.current.layout, ...now }, index, scrollTop, clientHeight);
+    if (next !== scrollTop) el.scrollTop = next;
+  }, [p.column.selected, p.mode, grid.active, gridRef]);
 
   // The header stays out of the area that scrolls, so no row passes under it (frosted
   // glass would show it). It follows the rows sideways and leaves the scrollbar's space.
@@ -142,7 +196,6 @@ export function TraditionalView(p: Props) {
     );
   };
 
-  const zoom = zoomMetrics(p.iconScale);
   const listIconSize = zoom.rowIcon;
   const gridImgSize = zoom.gridImage;
   const gridFileSize = zoom.gridFileIcon;
@@ -201,8 +254,13 @@ export function TraditionalView(p: Props) {
           <div className="col-empty">{p.searching ? t("nothingFound") : t("emptyFolder")}</div>
         )}
         {p.mode === "list" ? (
-          p.entries.map((e) => (
-            <div key={e.path} className={itemClass("list-row", e)} {...itemProps(e)}>
+          <WindowedRows entries={p.entries} rowHeight={zoom.listRowHeight}>
+            {(e, i) => (
+            <div
+              key={e.path}
+              className={itemClass(i % 2 ? "list-row" : "list-row zebra", e)}
+              {...itemProps(e)}
+            >
               <span className="list-name">
                 <FileIcon
                   entry={e}
@@ -232,10 +290,22 @@ export function TraditionalView(p: Props) {
               <span className="dim">{formatFileKind(e)}</span>
               <span className="num">{formatDate(e.modified, lang, t("today"), t("yesterday"))}</span>
             </div>
-          ))
+            )}
+          </WindowedRows>
         ) : (
-          <div className="grid-container" ref={p.gridRef}>
-            {p.entries.map((e) => (
+          <div
+            className={grid.active ? "grid-container uniform" : "grid-container"}
+            style={
+              grid.active
+                ? {
+                    paddingTop: GRID_PADDING + grid.before,
+                    paddingBottom: GRID_PADDING + grid.after,
+                  }
+                : undefined
+            }
+            ref={p.gridRef}
+          >
+            {p.entries.slice(grid.start, grid.end).map((e) => (
               <div key={e.path} className={itemClass("grid-card", e)} {...itemProps(e)}>
                 <div className="grid-thumb-box">
                   <FileIcon

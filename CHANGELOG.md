@@ -9,6 +9,7 @@
 - When an item with the same name is already there, Cascade asks: replace the file, merge the folders, keep both or skip. Merging never deletes what the folder had, and a file is only replaced once the new one is complete.
 - Before copying, or moving to another disk, Cascade checks the free space and asks if it may not be enough.
 - When an item cannot be copied or moved, Cascade asks: try again, skip it, skip every one that fails or cancel. What is skipped stays where it was.
+- Folders with thousands of items use far less memory and open faster: only the items near the screen are drawn.
 - Pasting always says why when nothing can be pasted: no files copied, a clipboard that does not answer, a paste still running or a place that takes no files.
 - Shortcuts such as `Ctrl+C` and `Ctrl+V` work with Cyrillic, Greek and other non-Latin keyboard layouts.
 

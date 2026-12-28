@@ -55,7 +55,7 @@ cascade-files/
 ├── src/                        # React + TypeScript frontend
 │   ├── api/tauri.ts            # Typed Tauri IPC wrappers
 │   ├── components/             # MillerColumns, TraditionalView, GalleryView, PreviewPanel, StorageView, CleanerView, etc.
-│   ├── hooks/                  # State and actions of the Cleaner and the Trash
+│   ├── hooks/                  # State of the Cleaner, the Trash and running copies; drawing only what is on screen
 │   ├── utils/                  # Helpers without UI: formatting, cleaner selection, error texts
 │   ├── types/files.ts          # Shared TypeScript interfaces
 │   ├── App.tsx                 # Tabs, navigation state, keyboard shortcuts, DnD, transfers
