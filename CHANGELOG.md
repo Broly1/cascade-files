@@ -12,6 +12,7 @@
 - Before copying, or moving to another disk, Cascade checks the free space and asks if it may not be enough.
 - When an item cannot be copied or moved, Cascade asks: try again, skip it, skip every one that fails or cancel. What is skipped stays where it was.
 - Folders with thousands of items use far less memory and open faster: only the items near the screen are drawn.
+- After `Ctrl+L` was used once, changing folder no longer reopens the path field, which made `Ctrl+V` paste text into it instead of pasting the files.
 - Pasting always says why when nothing can be pasted: no files copied, a clipboard that does not answer, a paste still running or a place that takes no files.
 - Shortcuts such as `Ctrl+C` and `Ctrl+V` work with Cyrillic, Greek and other non-Latin keyboard layouts.
 

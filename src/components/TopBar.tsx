@@ -145,8 +145,12 @@ export function TopBar(p: Props) {
     if (!editingPath) setPathDraft(p.activePath);
   }, [p.activePath, editingPath]);
 
+  // Só um novo Ctrl+L abre o campo. Trocar de pasta também roda este efeito, e com o
+  // campo aberto de novo o Ctrl+V colaria o caminho nele, e não os arquivos na pasta.
+  const pathEditSeen = useRef(p.pathEditTrigger);
   useEffect(() => {
-    if (p.pathEditTrigger === 0) return;
+    if (p.pathEditTrigger === pathEditSeen.current) return;
+    pathEditSeen.current = p.pathEditTrigger;
     setPathDraft(p.activePath.startsWith("cascade://") ? p.home : p.activePath);
     setEditingPath(true);
   }, [p.pathEditTrigger, p.activePath, p.home]);
